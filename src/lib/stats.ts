@@ -1,0 +1,145 @@
+import { PATTERNS, type Env } from "../env";
+import { getDeviceState } from "./db";
+
+const TZ = "Europe/Zurich";
+const DAY_MS = 86_400_000;
+
+const dayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+const hourFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", hourCycle: "h23" });
+
+/** Calendar day in Zurich as YYYY-MM-DD. */
+const zurichDay = (t: number) => dayFmt.format(t);
+const zurichHour = (t: number) => Number(hourFmt.format(t));
+/** Whole days between two YYYY-MM-DD strings. */
+const dayDiff = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY_MS);
+
+interface RingFact {
+  pattern: string;
+  status: string;
+  reason: string | null;
+  requested_at: number;
+  resolved_at: number | null;
+}
+
+export interface RingStats {
+  total_rung: number;
+  by_pattern: Record<string, number>;
+  favourite: string | null;
+  this_week: number;
+  last_week: number;
+  longest_streak_days: number;
+  current_streak_days: number;
+  busiest_hour: number | null;
+  busiest_hour_count: number;
+  tried_while_asleep: number;
+  denied_total: number;
+  refused: Record<string, number>;
+  refused_total: number;
+  first_ring_at: number | null;
+}
+
+/** Fun stats over rings. `userId` scopes them to one friend; null means everyone. */
+export async function ringStats(env: Env, userId: string | null, now = Date.now()): Promise<RingStats> {
+  const [{ results: rings }, { results: refusals }] = await Promise.all([
+    env.DB.prepare(
+      "SELECT pattern, status, reason, requested_at, resolved_at FROM rings WHERE ?1 IS NULL OR user_id = ?1",
+    )
+      .bind(userId)
+      .all<RingFact>(),
+    env.DB.prepare(
+      `SELECT json_extract(detail, '$.reason') AS reason, COUNT(*) AS n FROM audit_log
+       WHERE action = 'ring.refused' AND (?1 IS NULL OR actor_id = ?1) GROUP BY reason`,
+    )
+      .bind(userId)
+      .all<{ reason: string; n: number }>(),
+  ]);
+
+  const rung = rings.filter((r) => r.status === "rung");
+  const by_pattern: Record<string, number> = Object.fromEntries(Object.keys(PATTERNS).map((p) => [p, 0]));
+  for (const r of rung) by_pattern[r.pattern] = (by_pattern[r.pattern] ?? 0) + 1;
+  const top = Object.entries(by_pattern).sort((a, b) => b[1] - a[1])[0];
+
+  const hours = new Array<number>(24).fill(0);
+  for (const r of rung) hours[zurichHour(r.requested_at)]++;
+  const busiestCount = Math.max(...hours);
+
+  // Streaks: consecutive Zurich calendar days with at least one ring that rang.
+  const days = [...new Set(rung.map((r) => zurichDay(r.requested_at)))].sort();
+  let longest = 0;
+  let run = 0;
+  for (let i = 0; i < days.length; i++) {
+    run = i > 0 && dayDiff(days[i - 1], days[i]) === 1 ? run + 1 : 1;
+    longest = Math.max(longest, run);
+  }
+  // The current streak survives until a full day passes without a ring.
+  const today = zurichDay(now);
+  const current = days.length && dayDiff(days[days.length - 1], today) <= 1 ? run : 0;
+
+  const refused = Object.fromEntries(refusals.map((r) => [r.reason, r.n]));
+  return {
+    total_rung: rung.length,
+    by_pattern,
+    favourite: top && top[1] > 0 ? top[0] : null,
+    this_week: rung.filter((r) => r.requested_at > now - 7 * DAY_MS).length,
+    last_week: rung.filter((r) => r.requested_at <= now - 7 * DAY_MS && r.requested_at > now - 14 * DAY_MS).length,
+    longest_streak_days: longest,
+    current_streak_days: current,
+    busiest_hour: busiestCount > 0 ? hours.indexOf(busiestCount) : null,
+    busiest_hour_count: busiestCount,
+    tried_while_asleep: rings.filter((r) => r.status === "denied" && r.reason === "asleep").length,
+    denied_total: rings.filter((r) => r.status === "denied").length,
+    refused,
+    refused_total: refusals.reduce((n, r) => n + r.n, 0),
+    first_ring_at: rings.length ? Math.min(...rings.map((r) => r.requested_at)) : null,
+  };
+}
+
+export interface ReliabilityStats {
+  outcomes_30d: Record<string, number>;
+  outcomes_all: Record<string, number>;
+  median_response_ms: number | null;
+  p90_response_ms: number | null;
+  last_outage: { from: number; to: number; duration_ms: number } | null;
+  current_outage_since: number | null;
+}
+
+const OUTCOMES = ["rung", "denied", "failed", "lost"] as const;
+
+function percentile(sorted: number[], p: number): number | null {
+  if (!sorted.length) return null;
+  return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+}
+
+/** How well the site ↔ HA link works. Admin only. */
+export async function reliabilityStats(env: Env, now = Date.now()): Promise<ReliabilityStats> {
+  const [{ results: rings }, outage, state] = await Promise.all([
+    env.DB.prepare("SELECT status, requested_at, resolved_at FROM rings WHERE status != 'pending'").all<RingFact>(),
+    env.DB.prepare("SELECT detail, created_at FROM audit_log WHERE action = 'ha.back' ORDER BY id DESC LIMIT 1").first<{
+      detail: string;
+      created_at: number;
+    }>(),
+    getDeviceState(env),
+  ]);
+
+  const count = (list: RingFact[]) => Object.fromEntries(OUTCOMES.map((o) => [o, list.filter((r) => r.status === o).length]));
+  // Response time = webhook sent until HA's verdict arrived. Only HA-answered rings count.
+  const times = rings
+    .filter((r) => (r.status === "rung" || r.status === "denied") && r.resolved_at)
+    .map((r) => r.resolved_at! - r.requested_at)
+    .sort((a, b) => a - b);
+
+  let last_outage: ReliabilityStats["last_outage"] = null;
+  if (outage) {
+    const d = JSON.parse(outage.detail) as { quiet_since: number; gap_ms: number };
+    last_outage = { from: d.quiet_since, to: outage.created_at, duration_ms: d.gap_ms };
+  }
+
+  return {
+    outcomes_30d: count(rings.filter((r) => r.requested_at > now - 30 * DAY_MS)),
+    outcomes_all: count(rings),
+    median_response_ms: percentile(times, 0.5),
+    p90_response_ms: percentile(times, 0.9),
+    last_outage,
+    current_outage_since: state.updated_at && state.stale ? state.updated_at : null,
+  };
+}

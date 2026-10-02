@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { PATTERNS, isPattern, type AppEnv } from "../env";
 import { getDeviceState, getHaStatus, getSettings, sweep } from "../lib/db";
 import { cooldownRemaining, requestRing, type RingRow } from "../lib/rings";
+import { ringStats } from "../lib/stats";
 
 export const api = new Hono<AppEnv>();
 
@@ -55,4 +56,10 @@ api.get("/rings", async (c) => {
       : c.env.DB.prepare("SELECT * FROM rings WHERE user_id = ? ORDER BY requested_at DESC LIMIT ?").bind(user.id, limit);
   const { results } = await q.all();
   return c.json({ rings: results });
+});
+
+/** Fun stats. Friends get their own; Jan gets everyone's. */
+api.get("/stats", async (c) => {
+  const user = c.get("user");
+  return c.json(await ringStats(c.env, user.role === "admin" ? null : user.id));
 });

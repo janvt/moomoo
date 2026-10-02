@@ -31,6 +31,18 @@ Cooldown (10 s, global), rings per hour per friend (12) and the HA answer timeou
 
 HA adds its own cooldown that lasts as long as the profile is actually playing (`durations` in the package: tinkle 3 s, quiet 5 s, loud 6 s, obnoxious 21 s). A ring that arrives mid-swing is denied with "The bell is still swinging" instead of being silently dropped by the firmware.
 
+## Stats
+
+Everything is computed from the database on request. Days and hours are counted in Europe/Zurich time.
+
+- **Bell page** (`GET /api/stats`; a friend sees her own, Jan sees everyone's): rings that rang (total and per profile), this week vs last, favourite profile, longest and current streak, busiest hour, tries while Jan slept, rings the site blocked (cooldown, hourly limit, offline, ring in flight).
+- **Barn office** (`GET /api/admin/reliability`): outcome shares (rung, denied, failed, lost) for the last 30 days and all time, HA response time (median and p90, request to verdict), and the last or current HA outage.
+
+Inputs beyond the `rings` table:
+- Site refusals are logged as `ring.refused` in `audit_log`.
+- HA sends a `reason` code with each denial (`asleep`, `offline`, `swinging`, `misconfigured`, `unknown_pattern`), stored in `rings.reason`.
+- When an HA push arrives after more than 30 minutes of silence, the gap is logged as `ha.back`.
+
 ## Setup
 
 Requires Node 22 or newer (pinned via Volta).
@@ -74,6 +86,18 @@ X-MooMoo-Signature: sha256(secret + "." + ts + "." + sha256(body) + "." + secret
 ```
 
 The Worker hashes the exact bytes it receives, rejects timestamps more than ±5 minutes off, and accepts each signature only once. The template lives in `secrets.yaml` because it embeds the secret. See `haSignature` in [`src/lib/crypto.ts`](src/lib/crypto.ts).
+
+### ESPHome firmware
+
+[`esphome/moomoo.yaml`](esphome/moomoo.yaml) is the device config, kept in version control. Secrets stay in ESPHome's own `secrets.yaml` as `!secret` references. Flash it from the ESPHome Device Builder.
+
+It exposes two actions to HA:
+- `esphome.moomoo_ring(swings, amplitude, speed, accel, pause_ms)`: a regular ring. HA's `script.moomoo_ring` holds the named profiles.
+- `esphome.moomoo_chaos(duration_ms, max_amplitude)`: every swing gets a random amplitude, speed, acceleration and pause. The ranges and odds come from the "Chaos …" number sliders (amplitude min, speed min/max, acceleration min/max, pause max, jab chance, dramatic pause chance). They're read on every swing, so they can be tuned live. Slider ranges and on-device clamps (1–20 s, amplitude up to 250) are the hard limits.
+
+The two never run at once; each refuses to start while the other is running.
+
+Chaos is HA-only for now. `script.moomoo_chaos` picks a random 5–15 s duration and starts `timer.moomoo_cooldown` for that long, so rings from moomoo.ing are denied with "still swinging" while it runs. It is not in the package's `allowed` list or the site's `PATTERNS`.
 
 ## Development
 

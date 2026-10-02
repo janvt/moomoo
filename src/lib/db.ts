@@ -36,7 +36,7 @@ export interface DeviceState {
 }
 
 /** HA heartbeats every 10 minutes; after 30 without news we stop trusting the state. */
-const STATE_STALE_MS = 30 * 60 * 1000;
+export const STATE_STALE_MS = 30 * 60 * 1000;
 
 export async function getDeviceState(env: Env): Promise<DeviceState> {
   const [r, last] = await Promise.all([

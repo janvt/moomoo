@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { haSignature, sha256Hex, timingSafeEqual } from "../lib/crypto";
-import { audit } from "../lib/db";
+import { STATE_STALE_MS, audit } from "../lib/db";
 import { resolveRing } from "../lib/rings";
 
 /** Accept pushes signed within this window either side of now. */
@@ -11,7 +11,7 @@ const MAX_BODY = 4096;
 export const ha = new Hono<AppEnv>();
 
 type StateEvent = { type: "state"; sleep?: unknown; online?: unknown };
-type RingResultEvent = { type: "ring_result"; ring_id?: unknown; status?: unknown; message?: unknown };
+type RingResultEvent = { type: "ring_result"; ring_id?: unknown; status?: unknown; message?: unknown; reason?: unknown };
 
 /**
  * Single ingest endpoint for Home Assistant. Auth: X-MooMoo-Timestamp (unix
@@ -47,12 +47,19 @@ ha.post("/events", async (c) => {
   if (event?.type === "state") {
     const e = event as StateEvent;
     const bool = (v: unknown) => (typeof v === "boolean" ? (v ? 1 : 0) : null);
+    const now = Date.now();
+    const prev = await c.env.DB.prepare("SELECT updated_at FROM device_state WHERE id = 1").first<{ updated_at: number | null }>();
     // Fields HA couldn't determine (null) keep their previous value.
-    await c.env.DB.prepare(
-      "UPDATE device_state SET sleep = COALESCE(?1, sleep), online = COALESCE(?2, online), updated_at = ?3 WHERE id = 1",
-    )
-      .bind(bool(e.sleep), bool(e.online), Date.now())
-      .run();
+    const stmts = [
+      c.env.DB.prepare(
+        "UPDATE device_state SET sleep = COALESCE(?1, sleep), online = COALESCE(?2, online), updated_at = ?3 WHERE id = 1",
+      ).bind(bool(e.sleep), bool(e.online), now),
+    ];
+    // HA was quiet long enough to count as down: record the outage for the stats.
+    if (prev?.updated_at && now - prev.updated_at > STATE_STALE_MS) {
+      stmts.push(audit(c.env, null, "ha.back", { quiet_since: prev.updated_at, gap_ms: now - prev.updated_at }));
+    }
+    await c.env.DB.batch(stmts);
     return c.json({ ok: true });
   }
 
@@ -62,8 +69,9 @@ ha.post("/events", async (c) => {
       return c.json({ error: "bad_event" }, 400);
     }
     const message = typeof e.message === "string" && e.message ? e.message.slice(0, 280) : null;
-    const updated = await resolveRing(c.env, e.ring_id, e.status, message);
-    await audit(c.env, null, `ring.${e.status}`, { ring_id: e.ring_id, message, applied: updated }).run();
+    const reason = typeof e.reason === "string" && /^[a-z_]{1,32}$/.test(e.reason) ? e.reason : null;
+    const updated = await resolveRing(c.env, e.ring_id, e.status, message, reason);
+    await audit(c.env, null, `ring.${e.status}`, { ring_id: e.ring_id, message, reason, applied: updated }).run();
     return c.json({ ok: true, applied: updated });
   }
 

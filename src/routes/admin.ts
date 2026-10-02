@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { randomToken, sha256Hex } from "../lib/crypto";
 import { SETTING_KEYS, audit, getSettings } from "../lib/db";
+import { reliabilityStats } from "../lib/stats";
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -17,6 +18,8 @@ admin.get("/overview", async (c) => {
   ]);
   return c.json({ users: users.results, settings, audit: auditLog.results });
 });
+
+admin.get("/reliability", async (c) => c.json(await reliabilityStats(c.env)));
 
 admin.put("/settings", async (c) => {
   const admin = c.get("user");

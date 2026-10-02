@@ -172,7 +172,9 @@ function inviteView(token, error) {
 // ---------- friend view ----------
 async function bellView() {
   clearTimers();
-  const rings = await api("GET", "/rings?limit=30");
+  const [rings, stats] = await Promise.all([api("GET", "/rings?limit=10"), api("GET", "/stats")]);
+  const statsSlot = h("div", {}, statsCard(stats));
+  const refreshStats = async () => statsSlot.replaceChildren(statsCard(await api("GET", "/stats")));
 
   const status = h("section", { class: "card status" });
   const buttons = h("section", { class: "patterns" });
@@ -225,12 +227,14 @@ async function bellView() {
       if (ring.status === "pending") pollRing(ring.id);
       else {
         showResult(ring);
-        renderHistory((await api("GET", "/rings?limit=30")).rings);
+        renderHistory((await api("GET", "/rings?limit=10")).rings);
       }
+      await refreshStats();
     } catch (e) {
       result.replaceChildren(h("p", { class: "warn" }, e.message));
       if (e.data?.retry_after) cooldown = e.data.retry_after;
       await refresh();
+      await refreshStats();
     }
   }
 
@@ -243,7 +247,8 @@ async function bellView() {
         pending = null;
         showResult(ring);
         await refresh();
-        renderHistory((await api("GET", "/rings?limit=30")).rings);
+        renderHistory((await api("GET", "/rings?limit=10")).rings);
+        await refreshStats();
       } catch {}
     }, 1500);
     timers.push(t);
@@ -289,6 +294,7 @@ async function bellView() {
     h("h2", {}, "Ring the bell"),
     buttons,
     result,
+    statsSlot,
     h("section", { class: "card" }, h("h2", {}, "Reign of terror"), history),
   );
   renderStatus();
@@ -305,10 +311,102 @@ async function bellView() {
   );
 }
 
+// ---------- stats ----------
+const REFUSAL_LABEL = { cooldown: "cooldown", hourly_limit: "hourly limit", offline: "bell offline", busy: "ring in flight" };
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function tile(label, value, sub) {
+  return h("div", { class: "tile" }, h("span", { class: "tile-label" }, label), h("span", { class: "tile-value" }, value), sub && h("span", { class: "tile-sub" }, sub));
+}
+
+// The CSP forbids inline style attributes; setting the property from script is allowed.
+function barFill(pct) {
+  const el = h("span", { class: "bar-fill" });
+  el.style.width = `${pct}%`;
+  return el;
+}
+
+function statsCard(s) {
+  const mine = me.user.role !== "admin";
+  const trend = s.this_week - s.last_week;
+  const label = (p) => me.patterns.find((x) => x.id === p)?.label ?? p;
+  const max = Math.max(1, ...Object.values(s.by_pattern));
+  const hour = (n) => `${String(n).padStart(2, "0")}:00`;
+  const refusedBits = Object.entries(s.refused)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, n]) => `${n} ${REFUSAL_LABEL[k] ?? k}`)
+    .join(" · ");
+
+  return h(
+    "section",
+    { class: "card stats" },
+    h("h2", {}, mine ? "Your stats" : "Stats (everyone)"),
+    h(
+      "p",
+      { class: "hero-stat" },
+      h("span", { class: "hero-number" }, String(s.total_rung)),
+      h("span", {}, s.total_rung === 1 ? " ring that rang" : " rings that rang"),
+      s.first_ring_at && h("span", { class: "muted small" }, ` since ${new Date(s.first_ring_at).toLocaleDateString(undefined, { dateStyle: "medium" })}`),
+    ),
+    h(
+      "div",
+      { class: "tiles" },
+      tile("This week", String(s.this_week), s.last_week || s.this_week ? `${trend > 0 ? "▲" : trend < 0 ? "▼" : "="} ${Math.abs(trend)} vs last week` : null),
+      tile("Favourite", s.favourite ? `${PATTERN_ICON[s.favourite] ?? ""} ${label(s.favourite)}` : "–"),
+      tile("Longest streak", plural(s.longest_streak_days, "day"), s.current_streak_days ? `current: ${plural(s.current_streak_days, "day")}` : "no current streak"),
+      tile("Busiest hour", s.busiest_hour == null ? "–" : `${hour(s.busiest_hour)}–${hour((s.busiest_hour + 1) % 24)}`, s.busiest_hour == null ? null : plural(s.busiest_hour_count, "ring")),
+      tile(mine ? "Tried while Jan slept" : "Tries while Jan slept", String(s.tried_while_asleep), s.denied_total ? `${s.denied_total} denied by HA in total` : null),
+      tile("Blocked by the site", String(s.refused_total), refusedBits || null),
+    ),
+    h("h3", { class: "bars-title" }, "Rings per profile"),
+    h(
+      "ul",
+      { class: "bars", "aria-label": "Rings per profile" },
+      ...Object.entries(s.by_pattern).map(([p, n]) =>
+        h(
+          "li",
+          { title: `${label(p)}: ${plural(n, "ring")}`, tabindex: 0 },
+          h("span", { class: "bar-label" }, `${PATTERN_ICON[p] ?? ""} ${label(p)}`),
+          h("span", { class: "bar-track" }, barFill((n / max) * 100)),
+          h("span", { class: "bar-value" }, String(n)),
+        ),
+      ),
+    ),
+  );
+}
+
+function reliabilityCard(r) {
+  const ms = (v) => (v == null ? "–" : v < 1000 ? `${v} ms` : `${(v / 1000).toFixed(1)} s`);
+  const dur = (v) => (v < 3600_000 ? `${Math.round(v / 60_000)} min` : `${(v / 3600_000).toFixed(1)} h`);
+  const share = (o) => {
+    const total = Object.values(o).reduce((a, b) => a + b, 0);
+    if (!total) return "no rings yet";
+    return Object.entries(o)
+      .filter(([, n]) => n)
+      .map(([k, n]) => `${Math.round((n / total) * 100)}% ${k}`)
+      .join(" · ");
+  };
+  return h(
+    "section",
+    { class: "card stats" },
+    h("h2", {}, "Reliability"),
+    h(
+      "div",
+      { class: "tiles" },
+      tile("Last 30 days", String(Object.values(r.outcomes_30d).reduce((a, b) => a + b, 0)) + " rings", share(r.outcomes_30d)),
+      tile("All time", String(Object.values(r.outcomes_all).reduce((a, b) => a + b, 0)) + " rings", share(r.outcomes_all)),
+      tile("HA response", ms(r.median_response_ms), r.p90_response_ms == null ? null : `median · p90 ${ms(r.p90_response_ms)}`),
+      r.current_outage_since
+        ? tile("HA quiet since", stamp(r.current_outage_since), "ongoing")
+        : tile("Last HA outage", r.last_outage ? dur(r.last_outage.duration_ms) : "none", r.last_outage ? `ended ${ago(r.last_outage.to)}` : null),
+    ),
+  );
+}
+
 // ---------- admin view ----------
 async function adminView() {
   clearTimers();
-  const o = await api("GET", "/admin/overview");
+  const [o, rel] = await Promise.all([api("GET", "/admin/overview"), api("GET", "/admin/reliability")]);
   const reload = () => adminView().catch((e) => toast(e.message, "bad"));
 
   const users = h(
@@ -387,6 +485,7 @@ async function adminView() {
   );
 
   shell(
+    reliabilityCard(rel),
     users,
     settings,
     h(

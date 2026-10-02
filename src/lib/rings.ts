@@ -7,13 +7,13 @@ export interface RingRow {
   pattern: string;
   status: "pending" | "rung" | "denied" | "failed" | "lost";
   message: string | null;
+  reason: string | null;
   requested_at: number;
   resolved_at: number | null;
 }
 
-export type RingOutcome =
-  | { ok: true; ring: RingRow }
-  | { ok: false; status: 409 | 429 | 503; error: string; message: string; retry_after?: number };
+type Refusal = { ok: false; status: 409 | 429 | 503; error: string; message: string; retry_after?: number };
+export type RingOutcome = { ok: true; ring: RingRow } | Refusal;
 
 /** Seconds until the global cooldown allows another ring, 0 if none. */
 export async function cooldownRemaining(env: Env, cooldownSeconds: number): Promise<number> {
@@ -27,8 +27,18 @@ export async function cooldownRemaining(env: Env, cooldownSeconds: number): Prom
 /**
  * Backend-side rules for a ring request. Sleep mode is deliberately not checked
  * here: HA owns that decision and reports back via /api/ha/events.
+ * Refusals are written to the audit log so they show up in the stats.
  */
 export async function requestRing(env: Env, user: User, pattern: Pattern): Promise<RingOutcome> {
+  const refusal = await checkRing(env, user);
+  if (refusal) {
+    await audit(env, user.id, "ring.refused", { pattern, reason: refusal.error }).run();
+    return refusal;
+  }
+  return sendRing(env, user, pattern);
+}
+
+async function checkRing(env: Env, user: User): Promise<Refusal | null> {
   const settings = await getSettings(env);
   const state = await getDeviceState(env);
   if (!state.stale && state.online === false) {
@@ -51,7 +61,10 @@ export async function requestRing(env: Env, user: User, pattern: Pattern): Promi
   if ((hour?.n ?? 0) >= settings.hourly_limit) {
     return { ok: false, status: 429, error: "hourly_limit", message: "That's enough terror for one hour.", retry_after: 600 };
   }
+  return null;
+}
 
+async function sendRing(env: Env, user: User, pattern: Pattern): Promise<RingOutcome> {
   const id = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO rings (id, user_id, pattern, status, requested_at) VALUES (?, ?, ?, 'pending', ?)")
     .bind(id, user.id, pattern, Date.now())
@@ -88,9 +101,17 @@ export async function requestRing(env: Env, user: User, pattern: Pattern): Promi
 }
 
 /** Applies HA's verdict. Only pending rings can be resolved. */
-export async function resolveRing(env: Env, ringId: string, status: "rung" | "denied", message: string | null): Promise<boolean> {
-  const res = await env.DB.prepare("UPDATE rings SET status = ?, message = ?, resolved_at = ? WHERE id = ? AND status = 'pending'")
-    .bind(status, message, Date.now(), ringId)
+export async function resolveRing(
+  env: Env,
+  ringId: string,
+  status: "rung" | "denied",
+  message: string | null,
+  reason: string | null = null,
+): Promise<boolean> {
+  const res = await env.DB.prepare(
+    "UPDATE rings SET status = ?, message = ?, reason = ?, resolved_at = ? WHERE id = ? AND status = 'pending'",
+  )
+    .bind(status, message, reason, Date.now(), ringId)
     .run();
   return res.meta.changes === 1;
 }

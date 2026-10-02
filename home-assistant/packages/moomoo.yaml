@@ -62,21 +62,29 @@ automation:
       body: "{{ trigger.json if trigger.json is mapping else {} }}"
       pattern: "{{ body.get('pattern', '') | string }}"
       ring_id: "{{ body.get('ring_id', '') | string }}"
-      denial: >-
+      # Empty when the ring may go ahead; otherwise a short code for the site's
+      # stats. The friend sees the matching message below.
+      reason: >-
         {%- if pattern not in allowed -%}
-          The cow doesn't know that pattern.
+          unknown_pattern
         {%- elif is_state('input_boolean.awake', 'off') -%}
-          Jan is asleep. The bell is asleep. Even the cow is asleep. Try again in the morning.
+          asleep
         {%- elif 'script.moomoo_ring' not in states.script | map(attribute='entity_id') | list
               or probe not in states.binary_sensor | map(attribute='entity_id') | list -%}
-          The bell is misconfigured. Jan has been notified (not really, tell him).
+          misconfigured
         {%- elif states(probe) not in ['on', 'off'] -%}
-          The bell is offline.
+          offline
         {%- elif is_state('timer.moomoo_cooldown', 'active') -%}
-          The bell is still swinging. Give it a moment.
+          swinging
         {%- endif -%}
+      messages:
+        unknown_pattern: "The cow doesn't know that pattern."
+        asleep: "Jan is asleep. The bell is asleep. Even the cow is asleep. Try again in the morning."
+        misconfigured: "The bell is misconfigured. Jan has been notified (not really, tell him)."
+        offline: "The bell is offline."
+        swinging: "The bell is still swinging. Give it a moment."
     actions:
-      - if: "{{ denial != '' }}"
+      - if: "{{ reason != '' }}"
         then:
           - action: rest_command.moomoo_push
             continue_on_error: true
@@ -86,7 +94,8 @@ automation:
                 type: ring_result
                 ring_id: "{{ ring_id }}"
                 status: denied
-                message: "{{ denial }}"
+                reason: "{{ reason }}"
+                message: "{{ messages.get(reason, reason) }}"
         else:
           - action: timer.start
             target:
