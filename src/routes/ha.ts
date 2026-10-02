@@ -1,0 +1,71 @@
+import { Hono } from "hono";
+import type { AppEnv } from "../env";
+import { haSignature, sha256Hex, timingSafeEqual } from "../lib/crypto";
+import { audit } from "../lib/db";
+import { resolveRing } from "../lib/rings";
+
+/** Accept pushes signed within this window either side of now. */
+export const REPLAY_WINDOW_S = 300;
+const MAX_BODY = 4096;
+
+export const ha = new Hono<AppEnv>();
+
+type StateEvent = { type: "state"; sleep?: unknown; online?: unknown };
+type RingResultEvent = { type: "ring_result"; ring_id?: unknown; status?: unknown; message?: unknown };
+
+/**
+ * Single ingest endpoint for Home Assistant. Auth: X-MooMoo-Timestamp (unix
+ * seconds) and X-MooMoo-Signature (see haSignature). Each signature is
+ * accepted once.
+ */
+ha.post("/events", async (c) => {
+  const ts = c.req.header("X-MooMoo-Timestamp") ?? "";
+  const sig = (c.req.header("X-MooMoo-Signature") ?? "").toLowerCase();
+  const raw = new Uint8Array(await c.req.arrayBuffer());
+  if (raw.length > MAX_BODY) return c.json({ error: "too_large" }, 413);
+  if (!/^\d{1,12}$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > REPLAY_WINDOW_S) {
+    console.warn("ha ingest rejected: bad_timestamp", { ts, skew_s: Math.round(Date.now() / 1000 - Number(ts)) });
+    return c.json({ error: "bad_timestamp" }, 401);
+  }
+  if (!/^[0-9a-f]{64}$/.test(sig) || !timingSafeEqual(sig, await haSignature(c.env.HA_INGEST_SECRET, ts, raw))) {
+    // Never log the signature or secret; the body digest lets you compare against HA's side.
+    console.warn("ha ingest rejected: bad_signature", { sig_format_ok: /^[0-9a-f]{64}$/.test(sig), body_sha256: await sha256Hex(raw) });
+    return c.json({ error: "bad_signature" }, 401);
+  }
+  const fresh = await c.env.DB.prepare("INSERT OR IGNORE INTO ingest_nonces (signature, expires_at) VALUES (?, ?)")
+    .bind(sig, Date.now() + 2 * REPLAY_WINDOW_S * 1000)
+    .run();
+  if (fresh.meta.changes !== 1) return c.json({ error: "replay" }, 409);
+
+  let event: StateEvent | RingResultEvent;
+  try {
+    event = JSON.parse(new TextDecoder().decode(raw));
+  } catch {
+    return c.json({ error: "bad_json" }, 400);
+  }
+
+  if (event?.type === "state") {
+    const e = event as StateEvent;
+    const bool = (v: unknown) => (typeof v === "boolean" ? (v ? 1 : 0) : null);
+    // Fields HA couldn't determine (null) keep their previous value.
+    await c.env.DB.prepare(
+      "UPDATE device_state SET sleep = COALESCE(?1, sleep), online = COALESCE(?2, online), updated_at = ?3 WHERE id = 1",
+    )
+      .bind(bool(e.sleep), bool(e.online), Date.now())
+      .run();
+    return c.json({ ok: true });
+  }
+
+  if (event?.type === "ring_result") {
+    const e = event as RingResultEvent;
+    if (typeof e.ring_id !== "string" || (e.status !== "rung" && e.status !== "denied")) {
+      return c.json({ error: "bad_event" }, 400);
+    }
+    const message = typeof e.message === "string" && e.message ? e.message.slice(0, 280) : null;
+    const updated = await resolveRing(c.env, e.ring_id, e.status, message);
+    await audit(c.env, null, `ring.${e.status}`, { ring_id: e.ring_id, message, applied: updated }).run();
+    return c.json({ ok: true, applied: updated });
+  }
+
+  return c.json({ error: "unknown_event" }, 400);
+});

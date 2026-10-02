@@ -1,0 +1,58 @@
+import { Hono } from "hono";
+import { PATTERNS, isPattern, type AppEnv } from "../env";
+import { getDeviceState, getHaStatus, getSettings, sweep } from "../lib/db";
+import { cooldownRemaining, requestRing, type RingRow } from "../lib/rings";
+
+export const api = new Hono<AppEnv>();
+
+api.get("/me", async (c) => {
+  await sweep(c.env);
+  const user = c.get("user");
+  const settings = await getSettings(c.env);
+  const [state, cooldown, pending] = await Promise.all([
+    getDeviceState(c.env),
+    cooldownRemaining(c.env, settings.cooldown_seconds),
+    c.env.DB.prepare("SELECT * FROM rings WHERE status = 'pending' ORDER BY requested_at DESC LIMIT 1").first<RingRow>(),
+  ]);
+  return c.json({
+    user,
+    patterns: Object.entries(PATTERNS).map(([id, p]) => ({ id, ...p })),
+    state,
+    ha: await getHaStatus(c.env, state),
+    cooldown_seconds: cooldown,
+    pending_ring: pending,
+  });
+});
+
+api.post("/ring", async (c) => {
+  const { pattern } = await c.req.json<{ pattern?: unknown }>().catch(() => ({ pattern: undefined }));
+  if (!isPattern(pattern)) return c.json({ error: "bad_pattern", message: "The cow doesn't know that one." }, 400);
+  const out = await requestRing(c.env, c.get("user"), pattern);
+  if (!out.ok) {
+    if (out.retry_after) c.header("Retry-After", String(out.retry_after));
+    return c.json({ error: out.error, message: out.message, retry_after: out.retry_after }, out.status);
+  }
+  return c.json({ ring: out.ring }, 202);
+});
+
+api.get("/rings/:id", async (c) => {
+  await sweep(c.env);
+  const user = c.get("user");
+  const ring = await c.env.DB.prepare("SELECT * FROM rings WHERE id = ?").bind(c.req.param("id")).first<RingRow>();
+  if (!ring || (ring.user_id !== user.id && user.role !== "admin")) return c.json({ error: "not_found" }, 404);
+  return c.json({ ring });
+});
+
+/** Ring history. Friends see their own reign of terror; Jan sees everyone's. */
+api.get("/rings", async (c) => {
+  const user = c.get("user");
+  const limit = Math.min(Number(c.req.query("limit") ?? 50) || 50, 200);
+  const q =
+    user.role === "admin"
+      ? c.env.DB.prepare(
+          "SELECT r.*, u.name AS user_name FROM rings r JOIN users u ON u.id = r.user_id ORDER BY requested_at DESC LIMIT ?",
+        ).bind(limit)
+      : c.env.DB.prepare("SELECT * FROM rings WHERE user_id = ? ORDER BY requested_at DESC LIMIT ?").bind(user.id, limit);
+  const { results } = await q.all();
+  return c.json({ rings: results });
+});

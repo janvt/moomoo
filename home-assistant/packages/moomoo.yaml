@@ -1,0 +1,140 @@
+# MooMoo: bridge between moomoo.ing and the ESPHome cowbell.
+#
+# Install: copy this file to <config>/packages/moomoo.yaml and enable packages in
+# configuration.yaml:
+#
+#   homeassistant:
+#     packages: !include_dir_named packages
+#
+# Add the two secrets from secrets.example.yaml to <config>/secrets.yaml.
+#
+# Depends on script.moomoo_ring ("MooMoo: ring profile"), which holds the ring
+# profiles and calls the device's esphome.moomoo_ring action.
+#
+# Exposed surface: one webhook that only accepts the profile names below. The
+# maintenance buttons and tuning numbers are never touched;
+# binary_sensor.living_room_moomoo_bell_at_centre is only read to tell whether the device is online.
+
+timer:
+  # Runs while the bell is physically swinging. Started per ring with that
+  # profile's length (see `durations` below), because script.moomoo_ring
+  # returns immediately and the firmware silently drops calls while ringing.
+  moomoo_cooldown:
+    name: MooMoo cooldown
+    duration: "00:00:10"
+
+rest_command:
+  # Signed push to the backend. Callers pass `ts` (unix seconds) and `event` (dict).
+  # The signature template lives in secrets.yaml because it embeds the shared secret.
+  moomoo_push:
+    url: https://moomoo.ing/api/ha/events
+    method: post
+    content_type: application/json
+    timeout: 10
+    headers:
+      X-MooMoo-Timestamp: "{{ ts }}"
+      X-MooMoo-Signature: !secret moomoo_signature
+    # Must be byte-identical to the expression hashed in the signature template.
+    payload: "{{ event | to_json(sort_keys=True) }}"
+
+automation:
+  - id: moomoo_remote_ring
+    alias: "MooMoo: remote ring"
+    description: >-
+      Called by moomoo.ing with {"pattern", "ring_id"}. HA has the final say
+      (sleep, availability, cooldown), plays the profile via script.moomoo_ring
+      and reports the verdict back.
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: webhook
+        webhook_id: !secret moomoo_webhook_id
+        allowed_methods: [POST]
+        local_only: false
+    variables:
+      # Must match the profile names in script.moomoo_ring and PATTERNS in src/env.ts.
+      allowed: [tinkle, quiet, loud, obnoxious]
+      # Seconds each profile keeps the bell busy (computed from the profile's
+      # swings/amplitude/speed/accel/pause, plus ~1 s margin). Update these
+      # when you retune a profile in script.moomoo_ring.
+      durations: { tinkle: 3, quiet: 5, loud: 6, obnoxious: 21 }
+      probe: binary_sensor.living_room_moomoo_bell_at_centre
+      body: "{{ trigger.json if trigger.json is mapping else {} }}"
+      pattern: "{{ body.get('pattern', '') | string }}"
+      ring_id: "{{ body.get('ring_id', '') | string }}"
+      denial: >-
+        {%- if pattern not in allowed -%}
+          The cow doesn't know that pattern.
+        {%- elif is_state('input_boolean.awake', 'off') -%}
+          Jan is asleep. The bell is asleep. Even the cow is asleep. Try again in the morning.
+        {%- elif 'script.moomoo_ring' not in states.script | map(attribute='entity_id') | list
+              or probe not in states.binary_sensor | map(attribute='entity_id') | list -%}
+          The bell is misconfigured. Jan has been notified (not really, tell him).
+        {%- elif states(probe) not in ['on', 'off'] -%}
+          The bell is offline.
+        {%- elif is_state('timer.moomoo_cooldown', 'active') -%}
+          The bell is still swinging. Give it a moment.
+        {%- endif -%}
+    actions:
+      - if: "{{ denial != '' }}"
+        then:
+          - action: rest_command.moomoo_push
+            continue_on_error: true
+            data:
+              ts: "{{ now().timestamp() | int }}"
+              event:
+                type: ring_result
+                ring_id: "{{ ring_id }}"
+                status: denied
+                message: "{{ denial }}"
+        else:
+          - action: timer.start
+            target:
+              entity_id: timer.moomoo_cooldown
+            data:
+              duration: "{{ durations.get(pattern, 10) }}"
+          # The script and the firmware's ring engine are both mode: single,
+          # so a call while the bell is still swinging is ignored.
+          - action: script.moomoo_ring
+            data:
+              profile: "{{ pattern }}"
+          - action: rest_command.moomoo_push
+            continue_on_error: true
+            data:
+              ts: "{{ now().timestamp() | int }}"
+              event:
+                type: ring_result
+                ring_id: "{{ ring_id }}"
+                status: rung
+                message: ""
+
+  - id: moomoo_push_state
+    alias: "MooMoo: push state to moomoo.ing"
+    description: Keeps the website's "online / asleep" up to date.
+    mode: queued
+    max: 3
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.awake
+      # Online/offline only; ignore the hall sensor flipping on/off while it swings.
+      - trigger: state
+        entity_id: binary_sensor.living_room_moomoo_bell_at_centre
+        to: unavailable
+      - trigger: state
+        entity_id: binary_sensor.living_room_moomoo_bell_at_centre
+        from: unavailable
+      # Heartbeat: the backend treats state older than 30 min as unknown.
+      - trigger: time_pattern
+        minutes: "/10"
+      - trigger: homeassistant
+        event: start
+    actions:
+      - action: rest_command.moomoo_push
+        continue_on_error: true
+        data:
+          ts: "{{ now().timestamp() | int }}"
+          event:
+            type: state
+            # Jan's helper is inverted: awake off means asleep.
+            sleep: "{{ is_state('input_boolean.awake', 'off') }}"
+            online: "{{ states('binary_sensor.living_room_moomoo_bell_at_centre') in ['on', 'off'] }}"

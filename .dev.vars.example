@@ -1,0 +1,5 @@
+# Copy to .dev.vars for `npm run dev`. Never commit .dev.vars.
+RP_ID=localhost
+ORIGIN=http://localhost:8787
+HA_WEBHOOK_URL=http://localhost:9999/fake-ha-webhook
+HA_INGEST_SECRET=dev-secret-change-me

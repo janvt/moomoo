@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>MooMoo</title>
+  <g stroke="#2b2522" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+    <!-- horns -->
+    <path d="M19 15 C15 10 15 6 18 4 C19 8 22 11 25 12 Z" fill="#f3e3c3"/>
+    <path d="M45 15 C49 10 49 6 46 4 C45 8 42 11 39 12 Z" fill="#f3e3c3"/>
+    <!-- ears -->
+    <ellipse cx="9" cy="24" rx="8" ry="4.5" transform="rotate(-25 9 24)" fill="#fff"/>
+    <ellipse cx="55" cy="24" rx="8" ry="4.5" transform="rotate(25 55 24)" fill="#fff"/>
+    <ellipse cx="9.5" cy="24" rx="4.2" ry="2" transform="rotate(-25 9.5 24)" fill="#f7a8b8" stroke="none"/>
+    <ellipse cx="54.5" cy="24" rx="4.2" ry="2" transform="rotate(25 54.5 24)" fill="#f7a8b8" stroke="none"/>
+    <!-- head -->
+    <path d="M32 10 C46 10 52 18 52 30 C52 36 50 40 48 43 L16 43 C14 40 12 36 12 30 C12 18 18 10 32 10 Z" fill="#fff"/>
+  </g>
+  <!-- spots -->
+  <path d="M18 14 C23 11 30 12 30 17 C30 22 24 25 19 24 C15 23 14 17 18 14 Z" fill="#2b2522"/>
+  <path d="M39 13.5 C42 12 46 13 46.5 16.5 C46 19 42.5 19.5 40.5 18 C39 17 38 15 39 13.5 Z" fill="#2b2522"/>
+  <!-- eyes -->
+  <circle cx="23" cy="29" r="4.2" fill="#2b2522"/>
+  <circle cx="41" cy="29" r="4.2" fill="#2b2522"/>
+  <circle cx="24.5" cy="27.5" r="1.5" fill="#fff"/>
+  <circle cx="42.5" cy="27.5" r="1.5" fill="#fff"/>
+  <!-- blush -->
+  <ellipse cx="16.5" cy="36" rx="3" ry="1.8" fill="#f7a8b8" opacity="0.8"/>
+  <ellipse cx="47.5" cy="36" rx="3" ry="1.8" fill="#f7a8b8" opacity="0.8"/>
+  <!-- muzzle -->
+  <ellipse cx="32" cy="46" rx="17" ry="12" fill="#f7a8b8" stroke="#2b2522" stroke-width="2.5"/>
+  <ellipse cx="25.5" cy="45" rx="2.6" ry="3.4" fill="#c2566f"/>
+  <ellipse cx="38.5" cy="45" rx="2.6" ry="3.4" fill="#c2566f"/>
+  <path d="M28.5 52 Q32 55 35.5 52" fill="none" stroke="#2b2522" stroke-width="2" stroke-linecap="round"/>
+</svg>

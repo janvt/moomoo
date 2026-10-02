@@ -1,0 +1,59 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "moomoo",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-09-28",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"routes": [
+		{
+			"pattern": "moomoo.ing",
+			"custom_domain": true
+		}
+	],
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": [
+			"/api/*"
+		]
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "moomoo",
+			"database_id": "5f7f7196-4e52-40f3-b99f-91f16ff34a96",
+			"migrations_dir": "migrations"
+		}
+	],
+	// Marks unanswered rings lost and expires sessions/challenges.
+	"triggers": {
+		"crons": [
+			"*/5 * * * *"
+		]
+	},
+	"vars": {
+		"RP_ID": "moomoo.ing",
+		"RP_NAME": "MooMoo",
+		"ORIGIN": "https://moomoo.ing"
+	},
+	// Secrets (set with `npx wrangler secret put <NAME>`):
+	//   HA_WEBHOOK_URL    full Nabu Casa cloudhook URL of the "MooMoo: remote ring" automation
+	//   HA_INGEST_SECRET  shared secret HA uses to sign pushes to /api/ha/events
+
+	"observability": {
+      "logs": {
+        "enabled": true,
+        "head_sampling_rate": 1,
+        "invocation_logs": true,
+        "persist": true
+      },
+      "traces": {
+        "enabled": false,
+        "head_sampling_rate": 1,
+        "persist": true
+      }
+	}
+}

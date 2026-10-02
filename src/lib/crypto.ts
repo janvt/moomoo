@@ -1,0 +1,37 @@
+const enc = new TextEncoder();
+
+export function randomToken(bytes = 32): string {
+  return base64url(crypto.getRandomValues(new Uint8Array(bytes)));
+}
+
+export function base64url(buf: Uint8Array): string {
+  let s = "";
+  for (const b of buf) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export async function sha256Hex(input: string | Uint8Array): Promise<string> {
+  const data = typeof input === "string" ? enc.encode(input) : input;
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function timingSafeEqual(a: string, b: string): boolean {
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  return crypto.subtle.timingSafeEqual(ab, bb);
+}
+
+/**
+ * Signature HA attaches to pushes. Home Assistant templates have sha256 but no
+ * HMAC, so this is an envelope MAC: the secret wraps a fixed-length message
+ * (timestamp + body digest), which rules out length-extension forgeries.
+ *
+ *   sig = sha256(secret + "." + ts + "." + sha256(body) + "." + secret)
+ *
+ * Must match the template in home-assistant/secrets.example.yaml.
+ */
+export async function haSignature(secret: string, ts: string, body: Uint8Array | string): Promise<string> {
+  return sha256Hex(`${secret}.${ts}.${await sha256Hex(body)}.${secret}`);
+}
