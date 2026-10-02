@@ -99,6 +99,14 @@ The two never run at once; each refuses to start while the other is running.
 
 Chaos is HA-only for now. `script.moomoo_chaos` picks a random 5–15 s duration and starts `timer.moomoo_cooldown` for that long, so rings from moomoo.ing are denied with "still swinging" while it runs. It is not in the package's `allowed` list or the site's `PATTERNS`.
 
+## Deployment
+
+Pushes to `main` deploy automatically via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml): typecheck and tests, then remote D1 migrations, then `wrangler deploy`. Pull requests run the tests only. Changes that only touch `esphome/`, `home-assistant/` or Markdown don't trigger a deploy; those are rolled out by hand.
+
+Migrations run before the new code goes live, so each one has to work with the code that's still deployed (add columns before using them, stop using them before dropping them).
+
+The workflow needs a `CLOUDFLARE_API_TOKEN` secret and a `CLOUDFLARE_ACCOUNT_ID` variable. Runtime secrets (`HA_WEBHOOK_URL`, `HA_INGEST_SECRET`) stay in Cloudflare and are not touched by deploys.
+
 ## Development
 
 ```bash
