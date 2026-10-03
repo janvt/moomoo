@@ -81,6 +81,7 @@ A 0–99 score per friend on the stats card, in [`src/lib/terror.ts`](src/lib/te
 
 - **Points per event.** Jan's reaction is the main signal: ❤️ 0.5, unreacted 1, 🔥 2, 😂 3.5, 🍆 8. A try while he slept earns 2.5, and a ring the site refused earns 0.3.
 - **Multipliers on rings that rang.** By profile: tinkle ×0.6, quiet ×0.8, loud ×1, obnoxious ×1.5. Night rings (22:00–07:00 Zurich) get an extra ×1.25.
+- **Wake-up ambush.** A ring that plays in the wake-up medley counts ×1.5, plus 25% per extra ring in the same medley (combo capped at ×2). The bonus is its own category ("mostly wake-up ambushes ⏰"), while the reaction keeps the base points.
 - **Decay.** Points have a 7-day half-life.
 - **Score.** `100 × (1 − e^(−points/15))`, capped at 99. One obnoxious 🍆 alone makes a 👑 Cowbell Moo-narch.
 - **Titles.** 🐄 Moo-dest Grazer, 🐮 Udder Mischief-Maker, 🤠 Cattle-ist of Chaos, 👑 Cowbell Moo-narch, 🔥 Bovine Reign of Terror, 🌋 Udderly Unhinged.

@@ -50,6 +50,32 @@ describe("reign of terror factor", () => {
     expect(t.score).toBeGreaterThan(0);
   });
 
+  it("counts a wake-up medley ring as an ambush, with a combo for bigger medleys", () => {
+    const plain = reignOfTerror([ring()], [], NOW).points;
+    const solo = reignOfTerror([ring({ medley_id: "m1" })], [], NOW).points;
+    expect(solo).toBeCloseTo(plain * 1.5, 1);
+
+    // Three rings in one medley: each ×1.5 ambush ×1.5 combo (1 + 2 × 25%).
+    const trio = reignOfTerror([1, 2, 3].map(() => ring({ medley_id: "m2" })), [], NOW);
+    expect(trio.points).toBeCloseTo(3 * plain * 1.5 * 1.5, 1);
+    expect(trio.top).toBe("medley");
+
+    // The combo is capped at ×2, however long the medley.
+    const ten = reignOfTerror(Array.from({ length: 10 }, () => ring({ medley_id: "m3" })), [], NOW).points;
+    expect(ten).toBeCloseTo(10 * plain * 1.5 * 2, 0);
+  });
+
+  it("keeps reactions in charge of a medley ring's base points", () => {
+    const t = reignOfTerror([ring({ medley_id: "m4", pattern: "obnoxious", reaction: "eggplant" })], [], NOW);
+    // 8 × 1.5 (obnoxious) = 12 base, plus 6 ambush bonus: 🍆 still tops it.
+    expect(t.points).toBeCloseTo(18, 0); // an hour of decay: 17.9
+    expect(t.top).toBe("eggplant");
+  });
+
+  it("gives no ambush bonus to medley rings that never played", () => {
+    expect(score([ring({ medley_id: "m5", status: "failed", reason: "asleep" })])).toBe(score([ring({ status: "failed", reason: "asleep" })]));
+  });
+
   it("never quite reaches 100", () => {
     const rampage = Array.from({ length: 50 }, () => ring({ pattern: "obnoxious", reaction: "eggplant" }));
     expect(reignOfTerror(rampage, [], NOW)).toMatchObject({ score: 99, title: "Udderly Unhinged" });

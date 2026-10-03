@@ -536,7 +536,7 @@ function statsCard(s) {
   );
 }
 
-const TERROR_TOP = { heart: "❤️", fire: "🔥", joy: "😂", eggplant: "🍆", unreacted: "rings left on read", asleep: "midnight moos", refused: "cooldown stampedes" };
+const TERROR_TOP = { heart: "❤️", fire: "🔥", joy: "😂", eggplant: "🍆", unreacted: "rings left on read", asleep: "midnight moos", medley: "wake-up ambushes ⏰", refused: "cooldown stampedes" };
 
 function terrorMeter(t, mine) {
   if (!t) return null;

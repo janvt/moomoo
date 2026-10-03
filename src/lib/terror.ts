@@ -8,6 +8,8 @@
  *    rings the site refused count too.
  * 2. Rings that rang are scaled by how loud they were, and night rings
  *    (22:00-07:00 Zurich) count a bit more.
+ *    Rings that played in Jan's wake-up medley are an ambush: ×1.5, plus 25%
+ *    per extra ring in the same medley (combo, capped at ×2).
  * 3. Points decay with a 7-day half-life, so she can redeem herself.
  * 4. RTF = 100 × (1 − e^(−points / 15)), capped at 99: climbs fast, never hits 100.
  */
@@ -19,6 +21,9 @@ export const TERROR = {
   refused: 0.3, // the site said no (cooldown spam etc.): points for persistence
   intensity: { tinkle: 0.6, quiet: 0.8, loud: 1, obnoxious: 1.5 } as Record<string, number>,
   night: 1.25,
+  medleyAmbush: 1.5, // first thing Jan hears when he wakes up
+  medleyCombo: 0.25, // per extra ring in the same medley…
+  medleyComboMax: 2, // …up to this multiplier
   halfLifeDays: 7,
   scale: 15,
 };
@@ -38,6 +43,8 @@ export interface TerrorRing {
   reason: string | null;
   requested_at: number;
   reaction?: string | null;
+  /** Set on rings that played (or were queued) in a wake-up medley. */
+  medley_id?: string | null;
 }
 
 export interface TerrorStats {
@@ -46,7 +53,7 @@ export interface TerrorStats {
   title: string;
   /** Score as it stood 7 days ago, for the trend. */
   week_ago: number;
-  /** Category with the most (decayed) points: a reaction id, "unreacted", "asleep" or "refused". */
+  /** Category with the most (decayed) points: a reaction id, "unreacted", "asleep", "medley" or "refused". */
   top: string | null;
   points: number;
 }
@@ -65,6 +72,9 @@ function points(rings: TerrorRing[], refusedAt: number[], now: number) {
     const w = p * 0.5 ** ((now - at) / DAY_MS / TERROR.halfLifeDays);
     byCategory[category] = (byCategory[category] ?? 0) + w;
   };
+  const medleySize: Record<string, number> = {};
+  for (const r of rings) if (r.medley_id && r.status === "rung") medleySize[r.medley_id] = (medleySize[r.medley_id] ?? 0) + 1;
+
   for (const r of rings) {
     // Audacity points for trying while Jan slept, even if it later played at wake-up.
     if (r.reason === "asleep") add("asleep", TERROR.asleep, r.requested_at);
@@ -72,6 +82,12 @@ function points(rings: TerrorRing[], refusedAt: number[], now: number) {
       const base = r.reaction ? (TERROR.reaction[r.reaction] ?? TERROR.unreacted) : TERROR.unreacted;
       const p = base * (TERROR.intensity[r.pattern] ?? 1) * (isNight(r.requested_at) ? TERROR.night : 1);
       add(r.reaction ?? "unreacted", p, r.requested_at);
+      // Wake-up ambush: the extra points go to their own category.
+      const size = r.medley_id ? medleySize[r.medley_id] : 0;
+      if (size) {
+        const combo = Math.min(TERROR.medleyComboMax, 1 + TERROR.medleyCombo * (size - 1));
+        add("medley", p * (TERROR.medleyAmbush * combo - 1), r.requested_at);
+      }
     }
   }
   for (const at of refusedAt) add("refused", TERROR.refused, at);

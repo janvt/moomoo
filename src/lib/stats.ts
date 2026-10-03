@@ -22,6 +22,7 @@ interface RingFact {
   resolved_at: number | null;
   reaction?: string | null;
   reacted_at?: number | null;
+  medley_id?: string | null;
   role?: string;
 }
 
@@ -57,7 +58,7 @@ export interface ReactionStats {
 export async function ringStats(env: Env, userId: string | null, now = Date.now()): Promise<RingStats> {
   const [{ results: rings }, { results: refusals }] = await Promise.all([
     env.DB.prepare(
-      `SELECT r.pattern, r.status, r.reason, r.requested_at, r.resolved_at, r.reaction, r.reacted_at, u.role
+      `SELECT r.pattern, r.status, r.reason, r.requested_at, r.resolved_at, r.reaction, r.reacted_at, r.medley_id, u.role
        FROM rings r JOIN users u ON u.id = r.user_id WHERE ?1 IS NULL OR r.user_id = ?1`,
     )
       .bind(userId)
