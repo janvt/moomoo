@@ -5,6 +5,8 @@
 //   npm run invite -- --name Jan --role admin            # local D1 (wrangler dev)
 //   npm run invite -- --name Jan --role admin --remote   # production D1
 //
+// Admin invites are valid for 24 hours, friend invites for 7 days.
+//
 // Re-running for an existing name just issues a new invite (e.g. for another device).
 
 import { execFileSync } from "node:child_process";
@@ -28,7 +30,8 @@ const sql = (s) => `'${String(s).replaceAll("'", "''")}'`;
 const token = randomBytes(32).toString("base64url");
 const tokenHash = createHash("sha256").update(token).digest("hex");
 const now = Date.now();
-const expires = now + 7 * 24 * 60 * 60 * 1000;
+// Admin invites are admin-level bearer tokens until used, so they expire sooner.
+const expires = now + (values.role === "admin" ? 24 : 7 * 24) * 60 * 60 * 1000;
 const newId = randomUUID();
 
 const statements = `
@@ -43,4 +46,4 @@ execFileSync("npx", ["wrangler", "d1", "execute", "moomoo", values.remote ? "--r
 });
 
 const origin = values.origin ?? (values.remote ? "https://moomoo.ing" : "http://localhost:8787");
-console.log(`\nInvite for ${values.name} (valid 7 days, single use):\n\n  ${origin}/#/invite/${token}\n`);
+console.log(`\nInvite for ${values.name} (valid ${values.role === "admin" ? "24 hours" : "7 days"}, single use):\n\n  ${origin}/#/invite/${token}\n`);

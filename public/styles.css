@@ -199,3 +199,7 @@ footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 8p
 .ha-stale .dot, .ha-webhook_failing .dot { background: var(--red); }
 footer p { margin: 0 0 4px; }
 .ha-status span:not(.dot) { white-space: nowrap; }
+.passkeys { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.passkeys li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 0; border: 0; }
+.passkeys .link { margin-left: auto; }
+.link.danger { color: var(--red); }

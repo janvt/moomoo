@@ -420,8 +420,42 @@ async function adminView() {
         h(
           "li",
           {},
-          h("strong", {}, `${u.name} `, h("span", { class: "muted small" }, `${u.role} · ${u.passkeys} passkey${u.passkeys === 1 ? "" : "s"}`)),
-          h("button", { class: "link", onclick: () => invite({ user_id: u.id }) }, "New passkey invite link"),
+          h(
+            "strong",
+            {},
+            `${u.name} `,
+            h(
+              "span",
+              { class: "muted small" },
+              [u.role, u.is_me && "you", plural(u.sessions, "session"), u.open_invites && plural(u.open_invites, "open invite")].filter(Boolean).join(" · "),
+            ),
+          ),
+          u.passkeys.length
+            ? h(
+                "ul",
+                { class: "passkeys" },
+                ...u.passkeys.map((k, i) =>
+                  h(
+                    "li",
+                    {},
+                    h("span", {}, `🔑 Passkey ${i + 1}`),
+                    h("span", { class: "muted small" }, `added ${stamp(k.created_at)} · ${k.last_used_at ? `last used ${ago(k.last_used_at)}` : "never used to log in"}`),
+                    h("button", { class: "link danger", onclick: confirmed(`Delete ${u.name}'s passkey ${i + 1}? That device can't log in any more.`, () => api("DELETE", `/admin/credentials/${encodeURIComponent(k.id)}`), "Passkey deleted.") }, "Delete"),
+                  ),
+                ),
+              )
+            : h("span", { class: "muted small" }, "No passkeys."),
+          h(
+            "div",
+            { class: "row" },
+            h("button", { class: "link", onclick: () => invite({ user_id: u.id }) }, "New passkey invite link"),
+            u.sessions > (u.is_me ? 1 : 0) &&
+              h("button", { class: "link", onclick: confirmed(u.is_me ? "Sign out all your other devices?" : `Sign ${u.name} out on every device?`, () => api("POST", `/admin/users/${u.id}/sessions/revoke`), "Signed out.") }, u.is_me ? "Sign out other devices" : "Sign out everywhere"),
+            u.open_invites > 0 &&
+              h("button", { class: "link", onclick: confirmed(`Cancel ${u.name}'s open invite links?`, () => api("POST", `/admin/users/${u.id}/invites/cancel`), "Invites cancelled.") }, "Cancel invites"),
+            !u.is_me &&
+              h("button", { class: "link danger", onclick: confirmed(`Lock ${u.name} out? This deletes all their passkeys, signs them out everywhere and cancels open invites. Send a new invite to let them back in.`, () => api("POST", `/admin/users/${u.id}/lockout`), `${u.name} is locked out.`) }, "Lock out (lost phone)"),
+          ),
         ),
       ),
     ),
@@ -438,6 +472,20 @@ async function adminView() {
       h("button", { class: "btn" }, "Invite"),
     ),
   );
+
+  // Runs an admin action after a confirm() prompt, then reloads the Barn office.
+  function confirmed(question, fn, done) {
+    return async () => {
+      if (!confirm(question)) return;
+      try {
+        await fn();
+        toast(done, "ok");
+        reload();
+      } catch (e) {
+        toast(e.message, "bad");
+      }
+    };
+  }
 
   async function invite(body) {
     try {
