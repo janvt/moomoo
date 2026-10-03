@@ -1,0 +1,228 @@
+import { env } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ACHIEVEMENTS, type AchRing, type AchievementContext } from "../src/lib/achievements";
+import { evaluateAchievements } from "../src/lib/trophies";
+import { fakeDevice } from "./device";
+import { call, makeUser } from "./helpers";
+
+const Z = (iso: string) => Date.parse(iso); // write times with an explicit Zurich offset
+const MIN = 60_000;
+const DAY = 86_400_000;
+
+const r = (at: number, o: Partial<AchRing> = {}): AchRing => ({
+  pattern: "loud",
+  status: "rung",
+  reason: null,
+  requested_at: at,
+  resolved_at: at + 500,
+  reaction: null,
+  reacted_at: null,
+  note: null,
+  medley_id: null,
+  ...o,
+});
+const ctx = (o: Partial<AchievementContext> = {}): AchievementContext => ({
+  now: Z("2026-10-02T12:00:00+02:00"),
+  rings: [],
+  refusals: [],
+  terrorScore: 0,
+  terrorEvents: [],
+  terrorLevel: 0,
+  pushDevices: 0,
+  ...o,
+  // keep rings sorted, like the real query
+  ...(o.rings ? { rings: [...o.rings].sort((a, b) => a.requested_at - b.requested_at) } : {}),
+});
+const has = (id: string, c: AchievementContext) => ACHIEVEMENTS.find((a) => a.id === id)!.check(c);
+const progress = (id: string, c: AchievementContext) => ACHIEVEMENTS.find((a) => a.id === id)!.progress!(c);
+const T0 = Z("2026-10-01T12:00:00+02:00");
+
+describe("achievement definitions", () => {
+  it("are unique and complete", () => {
+    expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(ACHIEVEMENTS.length);
+    for (const a of ACHIEVEMENTS) {
+      expect(a.emoji && a.name && a.description).toBeTruthy();
+      expect(["bronze", "silver", "gold", "legendary"]).toContain(a.tier);
+      expect(has(a.id, ctx())).toBe(false); // nothing for an empty history
+    }
+  });
+
+  it("counts only rings that actually rang", () => {
+    expect(has("first_moo", ctx({ rings: [r(T0, { status: "denied" })] }))).toBe(false);
+    expect(has("first_moo", ctx({ rings: [r(T0)] }))).toBe(true);
+    expect(progress("bell_ringer", ctx({ rings: [r(T0), r(T0 + 1), r(T0 + 2, { status: "failed" })] }))).toEqual([2, 10]);
+  });
+
+  it("knows the clock, in Zurich time", () => {
+    expect(has("night_owl", ctx({ rings: [r(Z("2026-10-02T03:30:00+02:00"))] }))).toBe(true);
+    expect(has("night_owl", ctx({ rings: [r(Z("2026-10-02T04:00:00+02:00"))] }))).toBe(false);
+    expect(has("leet", ctx({ rings: [r(Z("2026-10-02T13:37:59+02:00"))] }))).toBe(true);
+    expect(has("pi_moo", ctx({ rings: [r(Z("2026-10-02T15:14:00+02:00"))] }))).toBe(true);
+    expect(has("cinderella", ctx({ rings: [r(Z("2026-10-03T00:00:30+02:00"))] }))).toBe(true);
+    expect(has("unlucky_moo", ctx({ rings: [r(Z("2026-11-13T10:00:00+01:00"))] }))).toBe(true); // a Friday
+    expect(has("swiss_birthday", ctx({ rings: [r(Z("2027-08-01T20:00:00+02:00"))] }))).toBe(true);
+    expect(has("moo_year", ctx({ rings: [r(Z("2027-01-01T00:12:00+01:00"))] }))).toBe(true);
+    // A queued 3 a.m. try that plays at wake-up still counts as 3 a.m.
+    expect(has("night_owl", ctx({ rings: [r(Z("2026-10-02T03:10:00+02:00"), { reason: "asleep", medley_id: "m" })] }))).toBe(true);
+  });
+
+  it("tracks streaks and weekends", () => {
+    const days = (n: number) => Array.from({ length: n }, (_, i) => r(T0 + i * DAY));
+    expect(has("creature_of_habit", ctx({ rings: days(6) }))).toBe(false);
+    expect(has("creature_of_habit", ctx({ rings: days(7) }))).toBe(true);
+    expect(progress("ruminant_routine", ctx({ rings: days(7) }))).toEqual([7, 30]);
+    const sat = Z("2026-10-03T18:00:00+02:00");
+    expect(has("weekend_warrior", ctx({ rings: [r(sat), r(sat + DAY)] }))).toBe(true);
+    expect(has("weekend_warrior", ctx({ rings: [r(sat), r(sat + 2 * DAY)] }))).toBe(false);
+  });
+
+  it("reads Jan's reactions", () => {
+    const re = (at: number, reaction: string, after = 30 * MIN) => r(at, { reaction, reacted_at: at + after });
+    expect(has("oops", ctx({ rings: [re(T0, "eggplant")] }))).toBe(true);
+    expect(has("quick_draw", ctx({ rings: [re(T0, "heart", 45_000)] }))).toBe(true);
+    expect(has("quick_draw", ctx({ rings: [re(T0, "heart", 5 * MIN)] }))).toBe(false);
+    const four = ["heart", "fire", "joy", "eggplant"];
+    expect(has("full_house", ctx({ rings: four.map((x, i) => re(T0 + i * 30 * DAY, x)) }))).toBe(true);
+    expect(has("jackpot", ctx({ rings: four.map((x, i) => re(T0 + i * 30 * DAY, x)) }))).toBe(false);
+    expect(has("jackpot", ctx({ rings: four.map((x, i) => re(T0 + i * DAY, x)) }))).toBe(true);
+    expect(has("eggplant_express", ctx({ rings: [0, 2, 6].map((d) => re(T0 + d * DAY, "eggplant")) }))).toBe(true);
+    expect(has("eggplant_express", ctx({ rings: [0, 4, 8].map((d) => re(T0 + d * DAY, "eggplant")) }))).toBe(false);
+    expect(has("did_you_have_to", ctx({ rings: [re(Z("2026-10-02T01:00:00+02:00"), "eggplant")] }))).toBe(true);
+    const ignored = Array.from({ length: 10 }, (_, i) => r(T0 + i * MIN));
+    expect(has("left_on_read", ctx({ rings: ignored }))).toBe(true);
+    expect(has("left_on_read", ctx({ rings: [...ignored.slice(0, 5), re(T0 + 5 * MIN + 1, "fire"), ...ignored.slice(5)] }))).toBe(false);
+  });
+
+  it("recognises the musical ones", () => {
+    const seq = (ps: string[], gap = 2 * MIN) => ps.map((pattern, i) => r(T0 + i * gap, { pattern }));
+    expect(has("crescendo", ctx({ rings: seq(["tinkle", "quiet", "loud", "obnoxious"]) }))).toBe(true);
+    expect(has("crescendo", ctx({ rings: seq(["tinkle", "quiet", "loud", "obnoxious"], 11 * MIN) }))).toBe(false);
+    expect(has("diminuendo", ctx({ rings: seq(["obnoxious", "loud", "quiet", "tinkle"]) }))).toBe(true);
+    expect(has("palindrome", ctx({ rings: seq(["tinkle", "loud", "obnoxious", "loud", "tinkle"]) }))).toBe(true);
+    expect(has("palindrome", ctx({ rings: seq(["loud", "tinkle", "loud", "tinkle", "loud"]) }))).toBe(false); // only 2 profiles
+    expect(has("triple_tap", ctx({ rings: [r(T0), r(T0 + 15_000), r(T0 + 40_000)] }))).toBe(true);
+    expect(has("triple_tap", ctx({ rings: [r(T0), r(T0 + 15_000), r(T0 + 50_000)] }))).toBe(false);
+  });
+
+  it("computes Fibonacci days", () => {
+    const fib = [1, 1, 2, 3, 5].flatMap((n, d) => Array.from({ length: n }, (_, k) => r(T0 + d * DAY + k * MIN)));
+    expect(has("fibonacci", ctx({ rings: fib }))).toBe(true);
+    expect(has("fibonacci", ctx({ rings: fib.slice(0, -1) }))).toBe(false); // 1,1,2,3,4
+  });
+
+  it("handles the wake-up medley ones", () => {
+    const medley = (n: number) => Array.from({ length: n }, (_, i) => r(T0 + i * MIN, { medley_id: "m1", reason: "asleep" }));
+    expect(has("alarm_clock", ctx({ rings: medley(1) }))).toBe(true);
+    expect(has("medley_maestro", ctx({ rings: medley(4) }))).toBe(false);
+    expect(has("medley_maestro", ctx({ rings: medley(5) }))).toBe(true);
+    expect(progress("symphony", ctx({ rings: medley(5) }))).toEqual([5, 20]);
+    expect(has("sleep_disturber", ctx({ rings: medley(5) }))).toBe(true);
+  });
+
+  it("knows about refusals, patience and stubbornness", () => {
+    expect(progress("barn_door", ctx({ refusals: [T0, T0 + 1] }))).toEqual([2, 10]);
+    expect(has("patience_of_a_cow", ctx({ rings: [r(T0), r(T0 + 8 * DAY)] }))).toBe(true);
+    expect(has("patience_of_a_cow", ctx({ rings: [r(T0), r(T0 + 8 * DAY, { status: "denied" })] }))).toBe(false);
+    const refusals = [0, 10, 20, 30, 40].map((s) => T0 + s * 1000);
+    expect(has("stubborn_as_an_ox", ctx({ refusals, rings: [r(T0 + 90_000)] }))).toBe(true);
+    expect(has("stubborn_as_an_ox", ctx({ refusals, rings: [r(T0 + 10 * MIN)] }))).toBe(false);
+  });
+
+  it("reads notes", () => {
+    expect(has("mime", ctx({ rings: [r(T0, { note: "🐄 🔔 🍆" })] }))).toBe(true);
+    expect(has("mime", ctx({ rings: [r(T0, { note: "🐄 🔔 moo" })] }))).toBe(false);
+    expect(has("mime", ctx({ rings: [r(T0, { note: "🐄🔔" })] }))).toBe(false);
+    expect(has("war_and_peace", ctx({ rings: [r(T0, { note: "🐄".repeat(140) })] }))).toBe(true);
+    expect(has("war_and_peace", ctx({ rings: [r(T0, { note: "🐄".repeat(139) })] }))).toBe(false);
+  });
+
+  it("follows the Reign of Terror", () => {
+    expect(has("moo_narch", ctx({ terrorLevel: 3 }))).toBe(true);
+    expect(has("moo_narch", ctx({ terrorEvents: [{ kind: "promoted", to: 4, at: T0 }] }))).toBe(true);
+    expect(has("perfectly_balanced", ctx({ terrorScore: 50 }))).toBe(true);
+    const ladder = [1, 2, 3, 4, 5].map((to) => ({ kind: "promoted" as const, to, at: T0 }));
+    expect(has("climbed_the_ladder", ctx({ terrorEvents: ladder }))).toBe(true);
+    expect(has("udderly_unhinged", ctx({ terrorEvents: ladder }))).toBe(true);
+    expect(
+      has("comeback_kid", ctx({ terrorEvents: [{ kind: "promoted", to: 3, at: T0 }, { kind: "demoted", to: 2, at: T0 + DAY }, { kind: "promoted", to: 3, at: T0 + 2 * DAY }] })),
+    ).toBe(true);
+  });
+});
+
+describe("the Viehschau", () => {
+  let topics: string[] = [];
+  let bodies: Uint8Array[] = [];
+  beforeEach(() => {
+    topics = [];
+    bodies = [];
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith("https://web.push.apple.com/")) {
+        topics.push(new Headers(init?.headers).get("topic") ?? "");
+        bodies.push(new Uint8Array(init?.body as ArrayBuffer));
+        return new Response(null, { status: 201 });
+      }
+      return realFetch(input, init);
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  async function ellyWithPhone(name: string) {
+    const u = await makeUser(name);
+    const dev = await fakeDevice();
+    await env.DB.prepare("INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(dev.subscription.endpoint, u.id, dev.subscription.keys.p256dh, dev.subscription.keys.auth, Date.now())
+      .run();
+    return { ...u, dev };
+  }
+  const ringRow = (userId: string, at: number, o: Record<string, unknown> = {}) =>
+    env.DB.prepare("INSERT INTO rings (id, user_id, pattern, status, requested_at, resolved_at, note) VALUES (?, ?, ?, 'rung', ?, ?, ?)")
+      .bind(crypto.randomUUID(), userId, o.pattern ?? "tinkle", at, at, o.note ?? null)
+      .run();
+
+  it("unlocks once, pushing each new achievement", async () => {
+    const e = await ellyWithPhone("t-elly");
+    const now = Date.now();
+    await ringRow(e.id, now - MIN, { pattern: "tinkle" });
+    // First Moo, Tinkle Toes and Always On at once: bundled into one push.
+    expect((await evaluateAchievements(env, e.id, now)).sort()).toEqual(["always_on", "first_moo", "tinkle_toes"]);
+    expect(await e.dev.decrypt(bodies[0])).toMatchObject({ title: "🎀 3 rosettes at the Viehschau!" });
+
+    // Nothing new: nothing pushed. Then one new: its own push.
+    expect(await evaluateAchievements(env, e.id, now)).toEqual([]);
+    await ringRow(e.id, now, { note: "moo" });
+    expect(await evaluateAchievements(env, e.id, now)).toEqual(["pen_pal"]);
+    expect(await e.dev.decrypt(bodies[1])).toMatchObject({ title: "🎀 New rosette at the Viehschau!", body: "Pen Pal ✉️: Send a ring with a note." });
+    expect(topics.every((t) => t.startsWith("achievement"))).toBe(true);
+  });
+
+  it("shows the Viehschau with secrets hidden until earned, and progress", async () => {
+    const e = await ellyWithPhone("t-elly2");
+    await ringRow(e.id, Date.now() - MIN);
+    await evaluateAchievements(env, e.id);
+    const barn: any = await (await call(e.cookie, "GET", "/api/achievements")).json();
+    expect(barn.total).toBe(ACHIEVEMENTS.length);
+    expect(barn.unlocked).toBe(barn.achievements.filter((a: any) => a.unlocked_at).length);
+    const oops = barn.achievements.find((a: any) => a.id === "oops");
+    expect(oops).toMatchObject({ name: "???", emoji: "❓", secret: true, unlocked_at: null });
+    expect(barn.achievements.find((a: any) => a.id === "bell_ringer").progress).toEqual([1, 10]);
+    expect(barn.achievements.find((a: any) => a.id === "first_moo").progress).toBeNull(); // done: no bar
+  });
+
+  it("celebrates new ones on her page once", async () => {
+    const e = await ellyWithPhone("t-elly3");
+    await ringRow(e.id, Date.now() - MIN);
+    await evaluateAchievements(env, e.id);
+    const me: any = await (await call(e.cookie, "GET", "/api/me")).json();
+    expect(me.unseen_achievements).toEqual(expect.arrayContaining(["first_moo", "always_on"]));
+    await call(e.cookie, "POST", "/api/achievements/seen", { ids: me.unseen_achievements });
+    expect(((await (await call(e.cookie, "GET", "/api/me")).json()) as any).unseen_achievements).toEqual([]);
+  });
+
+  it("never gives Jan achievements", async () => {
+    const jan = await makeUser("t-jan", "admin");
+    await ringRow(jan.id, Date.now());
+    expect(await evaluateAchievements(env, jan.id)).toEqual([]);
+  });
+});

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { audit } from "../lib/db";
+import { afterActivity } from "../lib/activity";
 import { pushEnabled, pushToUser } from "../lib/push";
 import { vapidKeys } from "../lib/webpush";
 
@@ -38,6 +39,7 @@ push.post("/subscribe", async (c) => {
     ).bind(url.href, user.id, p256dh, auth, Date.now()),
     audit(c.env, user.id, "push.subscribe", { host: url.hostname }),
   ]);
+  c.executionCtx.waitUntil(afterActivity(c.env, user.id)); // 📲 Always On
   return c.json({ ok: true }, 201);
 });
 

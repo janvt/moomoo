@@ -3,7 +3,7 @@ import { getCookie } from "hono/cookie";
 import { isReaction, type AppEnv } from "../env";
 import { randomToken, sha256Hex } from "../lib/crypto";
 import { SETTING_KEYS, audit, getSettings } from "../lib/db";
-import { checkPromotion } from "../lib/promotions";
+import { afterActivity } from "../lib/activity";
 import { notifyReaction } from "../lib/push";
 import { setReaction } from "../lib/reactions";
 import { SESSION_COOKIE } from "../lib/session";
@@ -22,11 +22,12 @@ admin.get("/overview", async (c) => {
       `SELECT u.id, u.name, u.role,
          (SELECT COUNT(*) FROM sessions WHERE user_id = u.id AND expires_at > ?1) AS sessions,
          (SELECT COUNT(*) FROM invites WHERE user_id = u.id AND used_at IS NULL AND expires_at > ?1) AS open_invites,
-         (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = u.id) AS push_devices
+         (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = u.id) AS push_devices,
+         (SELECT COUNT(*) FROM user_achievements WHERE user_id = u.id) AS trophies
        FROM users u ORDER BY u.created_at`,
     )
       .bind(now)
-      .all<{ id: string; name: string; role: string; sessions: number; open_invites: number; push_devices: number }>(),
+      .all<{ id: string; name: string; role: string; sessions: number; open_invites: number; push_devices: number; trophies: number }>(),
     c.env.DB.prepare("SELECT id, user_id, created_at, last_used_at FROM credentials ORDER BY created_at").all<{
       id: string;
       user_id: string;
@@ -129,7 +130,7 @@ admin.put("/rings/:id/reaction", async (c) => {
   if (!out.ok) return c.json({ error: out.error, message: out.message }, out.status);
   // Reaction push first, then a promotion/demotion push if her title changed.
   c.executionCtx.waitUntil(
-    (reaction ? notifyReaction(c.env, c.req.param("id"), reaction) : Promise.resolve()).then(() => checkPromotion(c.env, out.ownerId)),
+    (reaction ? notifyReaction(c.env, c.req.param("id"), reaction) : Promise.resolve()).then(() => afterActivity(c.env, out.ownerId)),
   );
   return c.json({ ok: true, reaction });
 });

@@ -93,6 +93,10 @@ A 0–99 score per friend on the stats card, in [`src/lib/terror.ts`](src/lib/te
 ### Easter eggs
 
 - **Promotion pushes.** When her Reign of Terror title changes, she gets a push: "🎉 You've been promoted to Cowbell Moo-narch 👑! Reign of Terror factor 64." or "📉 Demoted to Udder Mischief-Maker 🐮. The herd has calmed down (factor 22)." It's checked after anything that moves her score (a ring that rang, a try while Jan slept, a reaction, a medley ring) and hourly by the cron, because demotions happen quietly through decay. To avoid flapping, she's only demoted once she's 3 points below a title's threshold. Decay demotions are sent 09:00–21:00 Zurich time only, and the first evaluation is recorded without a push. The title she was last told about is `users.terror_level`; logic in [`src/lib/promotions.ts`](src/lib/promotions.ts).
+- **The Viehschau 🎀.** Named after the Swiss cattle shows where cows win rosettes. Every achievement is a rosette: 53 of them, ranked Bronze, Silver and Gold rosette (10, 15 and 15) and Grand Champion (13), 18 of them secret. They range from "ring once" to "ring 1, 1, 2, 3, 5 times on five days in a row". Each is a pure predicate over her history in [`src/lib/achievements.ts`](src/lib/achievements.ts): add one by appending a line.
+  - **When they're checked.** `afterActivity` runs after every ring attempt (refusals included), reaction, medley ring and notification opt-in, and hourly by the cron. It runs the promotion check first, so a new title counts straight away.
+  - **Announcing them.** Unlocks are permanent (`user_achievements`). Each one gets a push ("🎀 New rosette at the Viehschau! Night Owl 🦉: …"); three or more at once are bundled into one push. Her open page plays a 🎀 storm with a toast, once (`seen_at`), and waits while the page is hidden.
+  - **The card.** The collapsible Viehschau card on her bell page shows progress bars for countable ones and "???" for unearned secrets. The Barn office's Herd card shows her rosette count.
 
 ## Setup
 

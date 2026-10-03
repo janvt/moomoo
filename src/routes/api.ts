@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import { PATTERNS, isPattern, type AppEnv } from "../env";
 import { getDeviceState, getHaStatus, getSettings, sweep } from "../lib/db";
 import { cleanNote, cooldownRemaining, requestRing, type RingRow } from "../lib/rings";
+import { afterActivity } from "../lib/activity";
 import { ringStats } from "../lib/stats";
+import { trophyBarn } from "../lib/trophies";
 import { maybePlayWakeQueue } from "../lib/wakequeue";
 
 export const api = new Hono<AppEnv>();
@@ -20,7 +22,7 @@ api.get("/me", async (c) => {
   c.executionCtx.waitUntil(maybePlayWakeQueue(c.env));
   const user = c.get("user");
   const settings = await getSettings(c.env);
-  const [state, cooldown, pending, unseen] = await Promise.all([
+  const [state, cooldown, pending, unseen, newTrophies] = await Promise.all([
     getDeviceState(c.env),
     cooldownRemaining(c.env, settings.cooldown_seconds),
     c.env.DB.prepare("SELECT * FROM rings WHERE status = 'pending' ORDER BY requested_at DESC LIMIT 1").first<RingRow>(),
@@ -32,6 +34,9 @@ api.get("/me", async (c) => {
     )
       .bind(user.id)
       .first<{ ring_id: string; pattern: string; reaction: string; reacted_at: number }>(),
+    c.env.DB.prepare("SELECT achievement_id FROM user_achievements WHERE user_id = ? AND seen_at IS NULL ORDER BY unlocked_at")
+      .bind(user.id)
+      .all<{ achievement_id: string }>(),
   ]);
   return c.json({
     user,
@@ -41,6 +46,8 @@ api.get("/me", async (c) => {
     cooldown_seconds: cooldown,
     pending_ring: pending,
     unseen_reaction: unseen,
+    // Achievements her page hasn't celebrated yet (🎀 storm).
+    unseen_achievements: newTrophies.results.map((r) => r.achievement_id),
     // Changes with every deploy; open pages reload when it does.
     version: c.env.CF_VERSION_METADATA?.id ?? "dev",
   });
@@ -50,6 +57,8 @@ api.post("/ring", async (c) => {
   const body = await c.req.json<{ pattern?: unknown; note?: unknown }>().catch(() => ({}) as never);
   if (!isPattern(body.pattern)) return c.json({ error: "bad_pattern", message: "The cow doesn't know that one." }, 400);
   const out = await requestRing(c.env, c.get("user"), body.pattern, cleanNote(body.note));
+  // Any attempt counts: refusals, notes and failures feed achievements too.
+  c.executionCtx.waitUntil(afterActivity(c.env, c.get("user").id));
   if (!out.ok) {
     if (out.retry_after) c.header("Retry-After", String(out.retry_after));
     return c.json({ error: out.error, message: out.message, retry_after: out.retry_after }, out.status);
@@ -93,5 +102,22 @@ api.post("/reactions/seen", async (c) => {
   await c.env.DB.prepare("UPDATE users SET reactions_seen_at = MAX(COALESCE(reactions_seen_at, 0), MIN(?, ?)) WHERE id = ?")
     .bind(reacted_at, Date.now(), c.get("user").id)
     .run();
+  return c.json({ ok: true });
+});
+
+/** The Viehschau: every achievement, locked secrets hidden. */
+api.get("/achievements", async (c) => c.json(await trophyBarn(c.env, c.get("user").id)));
+
+/** Her page celebrated these: don't storm them again. */
+api.post("/achievements/seen", async (c) => {
+  const { ids } = await c.req.json<{ ids?: unknown }>().catch(() => ({ ids: undefined }));
+  if (!Array.isArray(ids) || ids.length > 100 || !ids.every((i) => typeof i === "string")) return c.json({ error: "bad_request" }, 400);
+  if (ids.length) {
+    await c.env.DB.prepare(
+      `UPDATE user_achievements SET seen_at = ? WHERE user_id = ? AND seen_at IS NULL AND achievement_id IN (${ids.map(() => "?").join(",")})`,
+    )
+      .bind(Date.now(), c.get("user").id, ...ids)
+      .run();
+  }
   return c.json({ ok: true });
 });

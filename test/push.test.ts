@@ -12,6 +12,11 @@ beforeEach(() => {
   const realFetch = globalThis.fetch;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
+    // Achievement and promotion pushes have their own tests; don't count them here.
+    const topic = new Headers(init?.headers).get("topic") ?? "";
+    if (url.startsWith("https://web.push.apple.com/") && (topic.startsWith("achievement") || topic === "terror-title")) {
+      return new Response(null, { status: 201 });
+    }
     if (url.startsWith("https://web.push.apple.com/")) {
       pushes.push({ url, headers: new Headers(init?.headers), body: new Uint8Array(init?.body as ArrayBuffer) });
       return new Response(null, { status: pushStatus });

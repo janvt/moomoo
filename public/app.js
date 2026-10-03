@@ -205,6 +205,8 @@ function inviteView(token, error) {
 async function bellView() {
   clearTimers();
   const [rings, stats] = await Promise.all([api("GET", "/rings?limit=10"), api("GET", "/stats")]);
+  // Friends collect achievements; Jan doesn't.
+  const trophies = me.user.role === "admin" ? null : trophyCard();
   const statsSlot = h("div", {}, statsCard(stats));
   const refreshStats = async () => statsSlot.replaceChildren(statsCard(await api("GET", "/stats")));
 
@@ -306,6 +308,7 @@ async function bellView() {
     me = await api("GET", "/me");
     reloadIfNewVersion(me);
     maybeStorm(me);
+    maybeTrophyStorm(me, trophies);
     cooldown = me.cooldown_seconds;
     pending = me.pending_ring;
     renderStatus();
@@ -377,6 +380,7 @@ async function bellView() {
     buttons,
     result,
     statsSlot,
+    trophies,
     h("section", { class: "card" }, h("h2", {}, "Reign of terror"), history),
     !isAdmin && pushCard(),
   );
@@ -384,6 +388,7 @@ async function bellView() {
   renderButtons();
   if (pending) pollRing(pending.id);
   maybeStorm(me);
+  maybeTrophyStorm(me, trophies);
 
   timers.push(
     setInterval(() => {
@@ -456,6 +461,83 @@ function maybeStorm(m) {
   emojiStorm(emoji);
   toast(`Jan reacted ${emoji} to your ${r.pattern} ring`, "ok");
   api("POST", "/reactions/seen", { reacted_at: r.reacted_at }).catch(() => {});
+}
+
+// ---------- Viehschau (achievements) ----------
+// Like a Swiss cattle show: every achievement is a rosette, the hardest ones crown a Grand Champion.
+const TIERS = [
+  ["legendary", "Grand Champion"],
+  ["gold", "Gold rosette"],
+  ["silver", "Silver rosette"],
+  ["bronze", "Bronze rosette"],
+];
+
+function trophyCard() {
+  const card = h("details", { class: "card trophies" });
+  async function render() {
+    const barn = await api("GET", "/achievements");
+    const latest = barn.achievements
+      .filter((a) => a.unlocked_at)
+      .sort((a, b) => b.unlocked_at - a.unlocked_at)
+      .slice(0, 5)
+      .map((a) => a.emoji)
+      .join(" ");
+    const open = card.open;
+    card.replaceChildren(
+      h(
+        "summary",
+        {},
+        h("h2", { class: "inline" }, "🎀 Viehschau"),
+        h("span", { class: "trophy-count" }, ` ${barn.unlocked} / ${barn.total}`),
+        latest && h("span", { class: "trophy-latest" }, ` ${latest}`),
+      ),
+      ...TIERS.map(([tier, label]) => {
+        const items = barn.achievements.filter((a) => a.tier === tier);
+        return h(
+          "section",
+          { class: `tier tier-${tier}` },
+          h("h3", {}, `${label} · ${items.filter((a) => a.unlocked_at).length}/${items.length}`),
+          h(
+            "ul",
+            { class: "badges" },
+            ...items.map((a) => {
+              const bar = a.progress && h("span", { class: "badge-progress" }, barFill((a.progress[0] / a.progress[1]) * 100));
+              return h(
+                "li",
+                {
+                  class: `badge${a.unlocked_at ? " got" : ""}`,
+                  title: a.unlocked_at ? `Unlocked ${stamp(a.unlocked_at)}` : a.progress ? `${a.progress[0]} / ${a.progress[1]}` : "Locked",
+                },
+                h("span", { class: "badge-emoji", "aria-hidden": "true" }, a.emoji),
+                h("span", { class: "badge-name" }, a.name),
+                h("span", { class: "badge-desc" }, a.description),
+                bar,
+                a.progress && h("span", { class: "badge-count" }, `${a.progress[0]} / ${a.progress[1]}`),
+              );
+            }),
+          ),
+        );
+      }),
+    );
+    card.open = open;
+  }
+  render().catch(() => card.replaceChildren(h("summary", {}, h("h2", { class: "inline" }, "🎀 Viehschau"))));
+  card.refresh = render;
+  return card;
+}
+
+const celebrated = new Set();
+/** 🎀 storm and toast for rosettes her page hasn't celebrated yet. */
+async function maybeTrophyStorm(m, card) {
+  const ids = (m?.unseen_achievements ?? []).filter((id) => !celebrated.has(id));
+  if (!ids.length || document.hidden) return;
+  ids.forEach((id) => celebrated.add(id));
+  const barn = await api("GET", "/achievements").catch(() => null);
+  const fresh = barn?.achievements.filter((a) => ids.includes(a.id)) ?? [];
+  emojiStorm("🎀", 30);
+  toast(fresh.length === 1 ? `🎀 New rosette: ${fresh[0].name} ${fresh[0].emoji}` : `🎀 ${ids.length} new rosettes at the Viehschau!`, "ok");
+  api("POST", "/achievements/seen", { ids }).catch(() => {});
+  card?.refresh?.().catch(() => {});
 }
 
 // ---------- notifications (Web Push) ----------
@@ -707,7 +789,7 @@ async function adminView() {
             h(
               "span",
               { class: "muted small" },
-              [u.role, u.is_me && "you", plural(u.sessions, "session"), u.open_invites && plural(u.open_invites, "open invite"), u.push_devices && `🔔 ${plural(u.push_devices, "device")}`].filter(Boolean).join(" · "),
+              [u.role, u.is_me && "you", plural(u.sessions, "session"), u.open_invites && plural(u.open_invites, "open invite"), u.push_devices && `🔔 ${plural(u.push_devices, "device")}`, u.role === "friend" && `🎀 ${u.trophies}`].filter(Boolean).join(" · "),
             ),
           ),
           u.passkeys.length

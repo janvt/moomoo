@@ -5,6 +5,7 @@ import { maybePlayWakeQueue } from "../src/lib/wakequeue";
 import { call, haPush, makeUser } from "./helpers";
 
 let haCalls: any[] = [];
+/** Topics of the pushes sent (medley-…, terror-title, …). */
 let pushes: string[] = [];
 beforeEach(async () => {
   haCalls = [];
@@ -16,8 +17,12 @@ beforeEach(async () => {
       haCalls.push(JSON.parse(String(init?.body)));
       return new Response(null, { status: 200 });
     }
+    // Achievement pushes (tagged "achievement…") have their own tests; don't count them here.
+    if (url.startsWith("https://web.push.apple.com/") && (new Headers(init?.headers).get("topic") ?? "").startsWith("achievement")) {
+      return new Response(null, { status: 201 });
+    }
     if (url.startsWith("https://web.push.apple.com/")) {
-      pushes.push(url);
+      pushes.push(new Headers(init?.headers).get("topic") ?? "");
       return new Response(null, { status: 201 });
     }
     return realFetch(input, init);
@@ -101,8 +106,10 @@ describe("wake-up medley", () => {
     expect((await row(b)).status).toBe("denied");
     await haPush({ type: "medley_progress", medley_id: medleyId, index: 1 });
     expect((await row(b)).status).toBe("rung");
-    // One push per played ring, plus a promotion: the ambush points lift her to Cattle-ist of Chaos.
-    expect(pushes).toHaveLength(3);
+    // One push per played ring…
+    expect(pushes.filter((t) => t.startsWith("medley"))).toHaveLength(2);
+    // …and her title climbed with it (the ambush points lift her to Cattle-ist of Chaos).
+    expect(pushes.filter((t) => t === "terror-title").length).toBeGreaterThan(0);
 
     // The tries still count as tries while Jan slept.
     const stats: any = await (await call(elly.cookie, "GET", "/api/stats")).json();

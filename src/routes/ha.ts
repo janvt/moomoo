@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { isReaction, type AppEnv } from "../env";
 import { haSignature, sha256Hex, timingSafeEqual } from "../lib/crypto";
 import { STATE_STALE_MS, audit } from "../lib/db";
-import { checkPromotion } from "../lib/promotions";
+import { afterActivity } from "../lib/activity";
 import { notifyReaction } from "../lib/push";
 import { setReaction } from "../lib/reactions";
 import { resolveRing } from "../lib/rings";
@@ -82,7 +82,7 @@ ha.post("/events", async (c) => {
     // A ring that rang (or a try while Jan slept) moves her Reign of Terror factor.
     if (updated) {
       const owner = await c.env.DB.prepare("SELECT user_id FROM rings WHERE id = ?").bind(e.ring_id).first<{ user_id: string }>();
-      if (owner) c.executionCtx.waitUntil(checkPromotion(c.env, owner.user_id));
+      if (owner) c.executionCtx.waitUntil(afterActivity(c.env, owner.user_id));
     }
     await audit(c.env, null, `ring.${e.status}`, { ring_id: e.ring_id, message, reason, applied: updated }).run();
     return c.json({ ok: true, applied: updated });
@@ -99,7 +99,7 @@ ha.post("/events", async (c) => {
       const owner = await c.env.DB.prepare("SELECT user_id FROM rings WHERE medley_id = ? ORDER BY requested_at LIMIT 1 OFFSET ?")
         .bind(e.medley_id, e.index)
         .first<{ user_id: string }>();
-      if (owner) c.executionCtx.waitUntil(checkPromotion(c.env, owner.user_id));
+      if (owner) c.executionCtx.waitUntil(afterActivity(c.env, owner.user_id));
     }
     return c.json({ ok: true, applied });
   }
@@ -110,7 +110,7 @@ ha.post("/events", async (c) => {
     if (typeof e.ring_id !== "string" || !isReaction(e.reaction)) return c.json({ error: "bad_event" }, 400);
     const admin = await c.env.DB.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1").first<{ id: string }>();
     const out = await setReaction(c.env, e.ring_id, e.reaction, admin?.id ?? null);
-    if (out.ok) c.executionCtx.waitUntil(notifyReaction(c.env, e.ring_id, e.reaction).then(() => checkPromotion(c.env, out.ownerId)));
+    if (out.ok) c.executionCtx.waitUntil(notifyReaction(c.env, e.ring_id, e.reaction).then(() => afterActivity(c.env, out.ownerId)));
     return out.ok ? c.json({ ok: true }) : c.json({ error: out.error }, out.status);
   }
 

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv, Env } from "./env";
 import { sweep } from "./lib/db";
-import { checkAllPromotions } from "./lib/promotions";
+import { afterActivityAll } from "./lib/activity";
 import { maybePlayWakeQueue } from "./lib/wakequeue";
 import { requireAdmin, requireSameOrigin, requireUser } from "./lib/session";
 import { admin } from "./routes/admin";
@@ -51,8 +51,8 @@ export default {
     ctx.waitUntil(
       sweep(env)
         .then(() => maybePlayWakeQueue(env))
-        // Demotions happen quietly through decay; catch them hourly.
-        .then(() => checkAllPromotions(env)),
+        // Demotions happen quietly through decay; achievements can be time-based. Hourly.
+        .then(() => afterActivityAll(env)),
     );
   },
 } satisfies ExportedHandler<Env>;

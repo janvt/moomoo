@@ -224,3 +224,21 @@ footer p { margin: 0 0 4px; }
 .storm { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 20; }
 .storm-emoji { position: absolute; bottom: -80px; line-height: 1; will-change: transform, opacity; }
 .storm-calm { bottom: auto; top: 45%; left: 50%; }
+.trophies summary { display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.trophy-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.trophy-latest { margin-left: auto; letter-spacing: 2px; overflow: hidden; text-overflow: clip; min-width: 0; }
+.tier h3 { font-size: 0.9rem; margin: 14px 0 6px; padding-left: 8px; border-left: 4px solid var(--tier); }
+.tier-bronze { --tier: #b87333; }
+.tier-silver { --tier: #9aa4ad; }
+.tier-gold { --tier: #d9a520; }
+.tier-legendary { --tier: #8e44ad; }
+.badges { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
+.badge { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--snow); text-align: center; opacity: 0.55; }
+.badge.got { opacity: 1; border-color: var(--tier); box-shadow: inset 0 0 0 1px var(--tier); }
+.badge-emoji { font-size: 1.8rem; line-height: 1.2; filter: grayscale(1); }
+.badge.got .badge-emoji { filter: none; }
+.badge-name { font-weight: 700; font-size: 0.8rem; line-height: 1.2; }
+.badge-desc { font-size: 0.7rem; color: var(--muted); line-height: 1.25; }
+.badge-progress { display: block; width: 100%; height: 5px; margin-top: 4px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 18%, transparent); overflow: hidden; }
+.badge-progress .bar-fill { background: var(--tier); border-radius: 999px; }
+.badge-count { font-size: 0.65rem; color: var(--muted); font-variant-numeric: tabular-nums; }

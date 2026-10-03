@@ -10,6 +10,10 @@ beforeEach(() => {
   const realFetch = globalThis.fetch;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
+    // Achievement pushes (tagged "achievement…") have their own tests; don't count them here.
+    if (url.startsWith("https://web.push.apple.com/") && (new Headers(init?.headers).get("topic") ?? "").startsWith("achievement")) {
+      return new Response(null, { status: 201 });
+    }
     if (url.startsWith("https://web.push.apple.com/")) {
       pushes.push(new Uint8Array(init?.body as ArrayBuffer));
       return new Response(null, { status: 201 });
@@ -27,6 +31,9 @@ async function elly(name: string) {
   const u = await makeUser(name);
   const dev = await fakeDevice();
   await call(u.cookie, "POST", "/api/push/subscribe", dev.subscription);
+  // Subscribing runs the promotion/achievement check in the background; let it finish
+  // so it can't overwrite what the test sets up next.
+  await new Promise((r) => setTimeout(r, 100));
   return { ...u, dev };
 }
 async function ring(userId: string, at: number, o: { pattern?: string; reaction?: string } = {}) {
@@ -81,7 +88,8 @@ describe("promotion pushes", () => {
     await env.DB.prepare("INSERT INTO rings (id, user_id, pattern, status, requested_at, resolved_at) VALUES (?, ?, 'obnoxious', 'rung', ?, ?)")
       .bind(id, e.id, at, at)
       .run();
-    await checkPromotion(env, e.id); // her current title, recorded silently
+    await checkPromotion(env, e.id); // bring her title up to date with this ring…
+    pushes = []; // …and only look at what Jan's reaction sets off
 
     await call(jan.cookie, "PUT", `/api/admin/rings/${id}/reaction`, { reaction: "eggplant" });
     for (let i = 0; i < 50 && pushes.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
