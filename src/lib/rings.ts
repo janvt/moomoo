@@ -30,13 +30,30 @@ export async function cooldownRemaining(env: Env, cooldownSeconds: number): Prom
  * here: HA owns that decision and reports back via /api/ha/events.
  * Refusals are written to the audit log so they show up in the stats.
  */
-export async function requestRing(env: Env, user: User, pattern: Pattern): Promise<RingOutcome> {
+export const NOTE_MAX = 140;
+
+/**
+ * Cleans her optional note: no control characters, line breaks or invisible
+ * direction tricks, whitespace collapsed, at most NOTE_MAX code points. Empty → null.
+ */
+export function cleanNote(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  // Control characters, line/paragraph separators, zero-width spaces and bidi overrides
+  // go; the zero-width joiner stays, so emoji like 🏳️‍🌈 survive.
+  const text = raw
+    .replace(/[\p{Cc}\u2028\u2029\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text ? [...text].slice(0, NOTE_MAX).join("") : null;
+}
+
+export async function requestRing(env: Env, user: User, pattern: Pattern, note: string | null = null): Promise<RingOutcome> {
   const refusal = await checkRing(env, user);
   if (refusal) {
     await audit(env, user.id, "ring.refused", { pattern, reason: refusal.error }).run();
     return refusal;
   }
-  return sendRing(env, user, pattern);
+  return sendRing(env, user, pattern, note);
 }
 
 async function checkRing(env: Env, user: User): Promise<Refusal | null> {
@@ -86,15 +103,15 @@ export async function callHa(env: Env, pattern: string, ringId: string, extra: R
   }
 }
 
-async function sendRing(env: Env, user: User, pattern: Pattern): Promise<RingOutcome> {
+async function sendRing(env: Env, user: User, pattern: Pattern, note: string | null): Promise<RingOutcome> {
   const id = crypto.randomUUID();
-  await env.DB.prepare("INSERT INTO rings (id, user_id, pattern, status, requested_at) VALUES (?, ?, ?, 'pending', ?)")
-    .bind(id, user.id, pattern, Date.now())
+  await env.DB.prepare("INSERT INTO rings (id, user_id, pattern, status, requested_at, note) VALUES (?, ?, ?, 'pending', ?, ?)")
+    .bind(id, user.id, pattern, Date.now(), note)
     .run();
 
-  // `from` and `notify` only shape HA's notification to Jan (friends' rings get one,
-  // with reaction buttons); they're display data, outside the signature.
-  const failure = await callHa(env, pattern, id, { from: user.name, notify: user.role === "friend" });
+  // `from`, `notify` and `note` only shape HA's notification to Jan (friends' rings
+  // get one, with reaction buttons); they're display data, outside the signature.
+  const failure = await callHa(env, pattern, id, { from: user.name, notify: user.role === "friend", ...(note ? { note } : {}) });
 
   if (failure) {
     await env.DB.batch([

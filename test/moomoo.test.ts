@@ -1,7 +1,7 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ringSignature } from "../src/lib/crypto";
-import { requestRing } from "../src/lib/rings";
+import { cleanNote, requestRing } from "../src/lib/rings";
 import { ORIGIN, call, haPush, makeUser } from "./helpers";
 
 let haCalls: { url: string; body: any }[] = [];
@@ -76,6 +76,31 @@ describe("ringing", () => {
     const out = await requestRing({ ...env, HA_RING_SECRET: "" }, { id, name: "f-nosecret", role: "friend" }, "quiet");
     expect(out.ok && out.ring.status).toBe("failed");
     expect(haCalls).toHaveLength(0);
+  });
+
+  it("stores her note and passes it to HA for Jan's notification", async () => {
+    const { cookie } = await makeUser("f-note");
+    const res = await call(cookie, "POST", "/api/ring", { pattern: "loud", note: "  wake up,\n it's cake time 🎂  " });
+    const { ring }: any = await res.json();
+    expect(ring.note).toBe("wake up, it's cake time 🎂");
+    expect(haCalls[0].body.note).toBe("wake up, it's cake time 🎂");
+    const { rings }: any = await (await call(cookie, "GET", "/api/rings")).json();
+    expect(rings[0].note).toBe("wake up, it's cake time 🎂");
+  });
+
+  it("cleans notes: drops control and direction characters, keeps emoji, caps the length", () => {
+    expect(cleanNote("a\u0000b\u202Ec\u2028d")).toBe("a b c d");
+    expect(cleanNote("🏳️‍🌈 👩‍❤️‍👨")).toBe("🏳️‍🌈 👩‍❤️‍👨");
+    expect([...cleanNote("🐄".repeat(200))!]).toHaveLength(140);
+    expect(cleanNote("   ")).toBeNull();
+    expect(cleanNote(42)).toBeNull();
+    expect(cleanNote(undefined)).toBeNull();
+  });
+
+  it("sends no note field when there's no note", async () => {
+    const { cookie } = await makeUser("f-nonote");
+    await call(cookie, "POST", "/api/ring", { pattern: "tinkle", note: "" });
+    expect(haCalls[0].body).not.toHaveProperty("note");
   });
 
   it("rejects unknown patterns before they reach HA", async () => {

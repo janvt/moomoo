@@ -219,3 +219,5 @@ footer p { margin: 0 0 4px; }
 .terror-mid { background: var(--amber); }
 .terror-high { background: var(--red); }
 .ring-queued .st { color: var(--amber); }
+.ring-note { width: 100%; margin: 0 0 10px; }
+.history .note { flex-basis: 100%; font-style: italic; overflow-wrap: anywhere; }

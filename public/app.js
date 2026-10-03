@@ -209,6 +209,8 @@ async function bellView() {
   const refreshStats = async () => statsSlot.replaceChildren(statsCard(await api("GET", "/stats")));
 
   const status = h("section", { class: "card status" });
+  // Optional note that goes with the next ring (shown in Jan's notification).
+  const note = h("input", { class: "ring-note", type: "text", maxlength: 140, placeholder: "Add a note (optional)", autocomplete: "off", enterkeyhint: "done", "aria-label": "Note for Jan" });
   const buttons = h("section", { class: "patterns" });
   const result = h("div", { class: "result", "aria-live": "polite" });
   let cooldown = me.cooldown_seconds;
@@ -258,7 +260,8 @@ async function bellView() {
 
   async function ring(pattern) {
     try {
-      const { ring } = await api("POST", "/ring", { pattern });
+      const { ring } = await api("POST", "/ring", { pattern, note: note.value });
+      note.value = "";
       pending = ring;
       result.replaceChildren(h("p", { class: "pending" }, "🐄 Sending to the barn…"));
       await refresh();
@@ -356,6 +359,7 @@ async function bellView() {
               h("span", { class: "when" }, stamp(r.requested_at)),
               h("span", {}, `${PATTERN_ICON[r.pattern] ?? ""} ${r.pattern}`, isAdmin && r.user_name ? h("span", { class: "muted small" }, ` · ${r.user_name}`) : null),
               h("span", { class: "st" }, r.queued ? "queued ⏰" : STATUS_TEXT[r.status]),
+              r.note && h("span", { class: "note" }, `“${r.note}”`),
               r.message && h("span", { class: "msg" }, r.message),
               reactionRow(r),
             ),
@@ -368,6 +372,7 @@ async function bellView() {
   shell(
     status,
     h("h2", {}, "Ring the bell"),
+    note,
     buttons,
     result,
     statsSlot,

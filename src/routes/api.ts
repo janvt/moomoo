@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { PATTERNS, isPattern, type AppEnv } from "../env";
 import { getDeviceState, getHaStatus, getSettings, sweep } from "../lib/db";
-import { cooldownRemaining, requestRing, type RingRow } from "../lib/rings";
+import { cleanNote, cooldownRemaining, requestRing, type RingRow } from "../lib/rings";
 import { ringStats } from "../lib/stats";
 import { maybePlayWakeQueue } from "../lib/wakequeue";
 
@@ -38,9 +38,9 @@ api.get("/me", async (c) => {
 });
 
 api.post("/ring", async (c) => {
-  const { pattern } = await c.req.json<{ pattern?: unknown }>().catch(() => ({ pattern: undefined }));
-  if (!isPattern(pattern)) return c.json({ error: "bad_pattern", message: "The cow doesn't know that one." }, 400);
-  const out = await requestRing(c.env, c.get("user"), pattern);
+  const body = await c.req.json<{ pattern?: unknown; note?: unknown }>().catch(() => ({}) as never);
+  if (!isPattern(body.pattern)) return c.json({ error: "bad_pattern", message: "The cow doesn't know that one." }, 400);
+  const out = await requestRing(c.env, c.get("user"), body.pattern, cleanNote(body.note));
   if (!out.ok) {
     if (out.retry_after) c.header("Retry-After", String(out.retry_after));
     return c.json({ error: out.error, message: out.message, retry_after: out.retry_after }, out.status);

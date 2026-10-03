@@ -222,7 +222,8 @@ automation:
                   title: MooMoo
                   message: >-
                     {{ (body.get('from', 'Someone') | string)[:30] }} rang
-                    {{ pattern }} {{ icons.get(pattern, '🔔') }}
+                    {{ pattern }} {{ icons.get(pattern, '🔔') }}{% if body.get('note') %}:
+                    “{{ (body.get('note') | string)[:140] }}”{% endif %}
                   data:
                     tag: "moomoo-{{ ring_id }}"
                     actions:

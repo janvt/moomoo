@@ -25,6 +25,10 @@ Friend's phone ──> moomoo.ing (Worker: static site + /api, D1)
 
 An HA webhook trigger always answers `200` with an empty body, so the verdict has to come back asynchronously. That is why HA calls back instead of replying in the webhook response.
 
+### Notes
+
+She can add an optional note to a ring, up to 140 characters. It's cleaned server-side (`cleanNote`: no control characters, line breaks or bidi overrides; emoji kept) and stored with the ring. Both histories show it, and it's appended to Jan's HA notification: "Elly rang loud 📯: “wake up, it's cake time 🎂”". Like `from`, it's display data sent outside the ring signature.
+
 ## Rules
 
 Cooldown (10 s, global), rings per hour per friend (12) and the HA answer timeout (45 s) are editable in the Barn office.
