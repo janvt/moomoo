@@ -112,6 +112,14 @@ binary_sensor:
       mode: INPUT_PULLUP
       inverted: true
 
+  # On while any script is moving the bell (ring, chaos, test turn; "Play tuning"
+  # runs ring). HA uses it instead of guessing how long a profile takes.
+  - platform: template
+    id: ringing
+    name: "Ringing"
+    icon: mdi:bell-ring
+    lambda: return id(ring).is_running() || id(chaos).is_running() || id(test_turn).is_running();
+
 # State for the chaos script.
 globals:
   - id: chaos_start

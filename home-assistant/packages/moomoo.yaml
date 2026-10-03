@@ -19,12 +19,16 @@
 # binary_sensor.living_room_moomoo_bell_at_centre is only read to tell whether the device is online.
 
 timer:
-  # Runs while the bell is physically swinging. Started per ring with that
-  # profile's length (see `durations` below), because script.moomoo_ring
-  # returns immediately and the firmware silently drops calls while ringing.
+  # Bridges the moment between HA calling the bell and the firmware's "Ringing"
+  # sensor turning on, so two rings can't slip in back to back. While the bell
+  # moves, "Ringing" itself blocks new rings. (Chaos also sets it for its length.)
   moomoo_cooldown:
     name: MooMoo cooldown
-    duration: "00:00:10"
+    duration: "00:00:03"
+  # Held for a whole wake-up medley, so no ring sneaks into the gaps between its rings.
+  moomoo_medley:
+    name: MooMoo medley in progress
+    duration: "00:10:00"
 
 input_boolean:
   # Global mute: no ringing at all, from moomoo.ing, the wake-up medley, the
@@ -61,12 +65,13 @@ automation:
     description: >-
       Called by moomoo.ing with a signed {"pattern", "ring_id", "ts", "sig"}.
       Unsigned, stale or replayed calls are dropped and raise a notification.
-      Otherwise HA has the final say (sleep, availability, cooldown), plays the
-      profile via script.moomoo_ring and reports the verdict back. A pattern
+      Otherwise HA has the final say (sleep, availability, the bell still
+      swinging), plays the profile via script.moomoo_ring and, once the bell's
+      "Ringing" sensor confirms it moved, reports the verdict back. A pattern
       "medley:a,b,c" is the wake-up medley: rings queued while Jan slept,
-      played one after another, each reported back as it plays.
-    # Parallel, so a minute-long medley doesn't hold up new webhooks; the
-    # cooldown timer keeps rings from overlapping on the bell.
+      played one after another, each reported back once it has finished.
+    # Parallel, so a medley doesn't hold up new webhooks; "Ringing", the
+    # cooldown and the medley lock keep rings from overlapping on the bell.
     mode: parallel
     max: 10
     triggers:
@@ -77,11 +82,12 @@ automation:
     variables:
       # Must match the profile names in script.moomoo_ring and PATTERNS in src/env.ts.
       allowed: [tinkle, quiet, loud, obnoxious]
-      # Seconds each profile keeps the bell busy (computed from the profile's
-      # swings/amplitude/speed/accel/pause, plus ~1 s margin). Update these
-      # when you retune a profile in script.moomoo_ring.
-      durations: { tinkle: 4, quiet: 8, loud: 3, obnoxious: 10 }
       probe: binary_sensor.living_room_moomoo_bell_at_centre
+      # On while the firmware is moving the bell. Without it (firmware not
+      # flashed yet) HA falls back to assuming each ring takes fallback_seconds.
+      ringing: binary_sensor.living_room_moomoo_ringing
+      has_ringing: "{{ ringing in states.binary_sensor | map(attribute='entity_id') | list }}"
+      fallback_seconds: 10
       # Jan's phone (HA companion app). Friends' rings notify it with reaction buttons.
       notify_action: notify.mobile_app_schmatzphone
       icons: { tinkle: "🎐", quiet: "🔔", loud: "📯", obnoxious: "🚨" }
@@ -113,7 +119,8 @@ automation:
           misconfigured
         {%- elif states(probe) not in ['on', 'off'] -%}
           offline
-        {%- elif is_state('timer.moomoo_cooldown', 'active') -%}
+        {%- elif is_state(ringing, 'on') or is_state('timer.moomoo_cooldown', 'active')
+              or is_state('timer.moomoo_medley', 'active') -%}
           swinging
         {%- endif -%}
       messages:
@@ -123,6 +130,7 @@ automation:
         misconfigured: "The bell is misconfigured. Jan has been notified (not really, tell him)."
         offline: "The bell is offline."
         swinging: "The bell is still swinging. Give it a moment."
+        no_motion: "The bell didn't move. It might be stuck, or busy with something else."
     actions:
       # Forged, stale or replayed: ring nothing, tell moomoo.ing nothing, tell Jan.
       # A fixed notification_id means a flood of attempts can't spam notifications.
@@ -157,16 +165,11 @@ automation:
         else:
           - if: "{{ is_medley }}"
             then:
-              # Wake-up medley: keep the cooldown running for the whole thing,
-              # confirm it started, then report each ring as it plays.
+              # Wake-up medley: lock out other rings, confirm it started, then
+              # play the rings one by one, reporting each once it has finished.
               - action: timer.start
                 target:
-                  entity_id: timer.moomoo_cooldown
-                data:
-                  duration: >-
-                    {%- set ns = namespace(t=0) -%}
-                    {%- for p in medley -%}{%- set ns.t = ns.t + durations.get(p, 10) + 1 -%}{%- endfor -%}
-                    {{ ns.t }}
+                  entity_id: timer.moomoo_medley
               - action: rest_command.moomoo_push
                 continue_on_error: true
                 data:
@@ -179,31 +182,73 @@ automation:
               - repeat:
                   for_each: "{{ medley }}"
                   sequence:
+                    # Defined out here so the branches below can update it.
+                    - variables:
+                        moved: true
                     - action: script.moomoo_ring
                       data:
                         profile: "{{ repeat.item }}"
-                    - action: rest_command.moomoo_push
-                      continue_on_error: true
-                      data:
-                        ts: "{{ now().timestamp() | int }}"
-                        event:
-                          type: medley_progress
-                          medley_id: "{{ ring_id }}"
-                          index: "{{ repeat.index - 1 }}"
-                    # Let this ring finish before the next one.
+                    - if: "{{ has_ringing }}"
+                      then:
+                        # Started moving? Then wait until it's done.
+                        - wait_template: "{{ is_state(ringing, 'on') }}"
+                          timeout: "00:00:03"
+                          continue_on_timeout: true
+                        - variables:
+                            moved: "{{ wait.completed }}"
+                        - wait_template: "{{ not is_state(ringing, 'on') }}"
+                          timeout: "00:01:00"
+                          continue_on_timeout: true
+                      else:
+                        - delay:
+                            seconds: "{{ fallback_seconds }}"
+                    # A ring that never moved isn't reported: it goes back in the queue.
+                    - if: "{{ moved }}"
+                      then:
+                        - action: rest_command.moomoo_push
+                          continue_on_error: true
+                          data:
+                            ts: "{{ now().timestamp() | int }}"
+                            event:
+                              type: medley_progress
+                              medley_id: "{{ ring_id }}"
+                              index: "{{ repeat.index - 1 }}"
                     - delay:
-                        seconds: "{{ durations.get(repeat.item, 10) + 1 }}"
+                        seconds: 1
+              - action: timer.cancel
+                target:
+                  entity_id: timer.moomoo_medley
               - stop: "Medley played"
           - action: timer.start
             target:
               entity_id: timer.moomoo_cooldown
             data:
-              duration: "{{ durations.get(pattern, 10) }}"
+              # With the sensor, just long enough for "Ringing" to turn on.
+              duration: "{{ 3 if has_ringing else fallback_seconds }}"
           # The script and the firmware's ring engine are both mode: single,
           # so a call while the bell is still swinging is ignored.
           - action: script.moomoo_ring
             data:
               profile: "{{ pattern }}"
+          # Only claim "rung" once the bell has actually started moving.
+          - if: "{{ has_ringing }}"
+            then:
+              - wait_template: "{{ is_state(ringing, 'on') }}"
+                timeout: "00:00:03"
+                continue_on_timeout: true
+              - if: "{{ not wait.completed }}"
+                then:
+                  - action: rest_command.moomoo_push
+                    continue_on_error: true
+                    data:
+                      ts: "{{ now().timestamp() | int }}"
+                      event:
+                        type: ring_result
+                        ring_id: "{{ ring_id }}"
+                        status: denied
+                        reason: no_motion
+                        message: "{{ messages.no_motion }}"
+                  - stop: "The bell didn't move"
           - action: rest_command.moomoo_push
             continue_on_error: true
             data:

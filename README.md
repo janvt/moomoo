@@ -33,7 +33,7 @@ She can add an optional note to a ring, up to 140 characters. It's cleaned serve
 
 Cooldown (10 s, global), rings per hour per friend (12) and the HA answer timeout (45 s) are editable in the Barn office.
 
-HA adds its own cooldown that lasts as long as the profile is actually playing (`durations` in the package: tinkle 4 s, quiet 8 s, loud 3 s, obnoxious 10 s). A ring that arrives mid-swing is denied with "The bell is still swinging" instead of being silently dropped by the firmware.
+HA knows when the bell is actually moving: the firmware's **Ringing** sensor (`binary_sensor.living_room_moomoo_ringing`) is on while the ring, chaos or test-turn script runs. A ring that arrives mid-swing is denied with "The bell is still swinging" instead of being silently dropped by the firmware. A 3-second guard covers the moment between HA calling the bell and the sensor turning on. HA only reports "rung" once the sensor confirms the bell moved; if it doesn't turn on within 3 s, the ring is denied with "The bell didn't move" (reason `no_motion`). Until the sensor exists, HA falls back to assuming each ring takes 10 seconds.
 
 ## Reactions
 
@@ -71,7 +71,7 @@ When Jan reacts, from the site or from his HA notification, the friend gets a We
 Rings HA denies because Jan is asleep aren't lost. They join a queue (at most `wake_queue_max`, 10 by default, set under Rules in the Barn office; 0 turns it off), and her history shows "queued ⏰".
 
 - **When Jan wakes up** (`input_boolean.awake` turns on), HA's state push makes the site send one signed medley request, `pattern: "medley:tinkle,loud,…"`, in the order she rang. The list is part of the signed pattern. The same check also runs on page loads and from the hourly cron, in case a push was missed.
-- **HA plays them one after another,** waiting each profile's duration. The cooldown timer covers the whole medley. After each ring HA sends a signed `medley_progress` event. The site then marks that ring as rung, with "Played in the wake-up medley ⏰", and pushes to whoever queued it: "Jan's up! Your loud ring just played (2 of 3)".
+- **HA plays them one after another,** waiting until the Ringing sensor says each one has finished. `timer.moomoo_medley` keeps other rings out of the gaps. A ring that never moves isn't reported and goes back in the queue. After each ring HA sends a signed `medley_progress` event. The site then marks that ring as rung, with "Played in the wake-up medley ⏰", and pushes to whoever queued it: "Jan's up! Your loud ring just played (2 of 3)".
 - **Failure handling.** If HA denies the medley (muted, back asleep, offline, mid-swing), its rings **fail**, with HA's reason ("Wake-up medley denied: …"). If the request never reaches HA, or HA starts but never finishes, the unplayed rings return to the queue (after 10 minutes in the second case). Played rings keep reason `asleep`, so they still count as "tried while Jan slept" and earn audacity points in the terror factor.
 - **HA ring automation mode.** It runs in `parallel` mode so a long medley doesn't hold up new webhooks.
 
@@ -133,7 +133,7 @@ The webhook only accepts the four profile names. The maintenance buttons (`Test 
 - [`moomoo_ring.yaml`](home-assistant/scripts/moomoo_ring.yaml): the ring profiles (swings, amplitude, speed, acceleration, pause).
 - [`moomoo_chaos.yaml`](home-assistant/scripts/moomoo_chaos.yaml): chaos mode.
 
-They live in HA's `scripts.yaml`; each file is one entry in that format, so it can be pasted back as-is, or into a script's "Edit in YAML" view without the top-level key. When you retune a profile, update both copies and the `durations` table in the package, so the cooldown and medley timing stay right.
+They live in HA's `scripts.yaml`; each file is one entry in that format, so it can be pasted back as-is, or into a script's "Edit in YAML" view without the top-level key. When you retune a profile, update the copy here too. Timing follows the bell's Ringing sensor, so there's nothing else to adjust.
 
 ### HA → backend signature
 

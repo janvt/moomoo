@@ -1,6 +1,6 @@
 # HA script: the ring profiles. Called by the MooMoo package (remote rings and the
 # wake-up medley) and the dashboard tiles. Lives in HA's scripts.yaml; keep this copy in sync.
-# Retuning a profile? Also update `durations` in packages/moomoo.yaml.
+# Timing follows the firmware's "Ringing" sensor, so retuning needs no other changes.
 
 moomoo_ring:
   alias: "MooMoo: ring profile"
