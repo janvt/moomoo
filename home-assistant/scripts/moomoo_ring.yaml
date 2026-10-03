@@ -1,0 +1,58 @@
+# HA script: the ring profiles. Called by the MooMoo package (remote rings and the
+# wake-up medley) and the dashboard tiles. Lives in HA's scripts.yaml; keep this copy in sync.
+# Retuning a profile? Also update `durations` in packages/moomoo.yaml.
+
+moomoo_ring:
+  alias: "MooMoo: ring profile"
+  icon: mdi:bell-ring
+  mode: single
+  fields:
+    profile:
+      name: Profile
+      required: true
+      default: quiet
+      selector:
+        select:
+          options:
+          - tinkle
+          - quiet
+          - loud
+          - obnoxious
+  sequence:
+  - alias: Unless MooMoo is muted
+    condition: template
+    value_template: "{{ not is_state('input_boolean.moomoo_mute', 'on') }}"
+  - variables:
+      profiles:
+        tinkle:
+          swings: 1
+          amplitude: 100
+          speed: 300
+          accel: 3500
+          pause_ms: 380
+        quiet:
+          swings: 5
+          amplitude: 60
+          speed: 700
+          accel: 3250
+          pause_ms: 240
+        loud:
+          swings: 5
+          amplitude: 25
+          speed: 1400
+          accel: 8000
+          pause_ms: 0
+        obnoxious:
+          swings: 20
+          amplitude: 32
+          speed: 1500
+          accel: 8500
+          pause_ms: 20
+      p: "{{ profiles[profile] if profile in profiles else profiles['quiet'] }}"
+  - action: esphome.moomoo_ring
+    data:
+      swings: "{{ p.swings }}"
+      amplitude: "{{ p.amplitude }}"
+      speed: "{{ p.speed }}"
+      accel: "{{ p.accel }}"
+      pause_ms: "{{ p.pause_ms }}"

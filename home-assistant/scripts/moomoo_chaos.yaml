@@ -1,0 +1,44 @@
+# HA script: chaos mode (random swings, see esphome/moomoo.yaml). HA-only, not on the site.
+# Lives in HA's scripts.yaml; keep this copy in sync.
+
+moomoo_chaos:
+  alias: "MooMoo: chaos"
+  description: Random swings, each with its own amplitude, speed, acceleration and pause. Needs the chaos action in the MooMoo
+    firmware. Blocks remote rings from moomoo.ing while it runs.
+  icon: mdi:dice-multiple
+  mode: single
+  fields:
+    duration:
+      name: Duration
+      description: Seconds of chaos. Random 5-15 s if left empty.
+      selector:
+        number:
+          min: 1
+          max: 20
+          step: 1
+          unit_of_measurement: s
+    max_amplitude:
+      name: Max amplitude
+      description: Largest swing in steps (~4.4 per degree). Defaults to 170, like obnoxious.
+      selector:
+        number:
+          min: 30
+          max: 250
+          step: 5
+          unit_of_measurement: steps
+  sequence:
+  - alias: Unless MooMoo is muted
+    condition: template
+    value_template: "{{ not is_state('input_boolean.moomoo_mute', 'on') }}"
+  - variables:
+      secs: "{{ (duration if duration is defined and duration else range(5, 16) | random) | int }}"
+      amp: "{{ (max_amplitude if max_amplitude is defined and max_amplitude else 170) | int }}"
+  - action: timer.start
+    target:
+      entity_id: timer.moomoo_cooldown
+    data:
+      duration: "{{ secs + 1 }}"
+  - action: esphome.moomoo_chaos
+    data:
+      duration_ms: "{{ secs * 1000 }}"
+      max_amplitude: "{{ amp }}"

@@ -9,7 +9,9 @@
 # Add the two secrets from secrets.example.yaml to <config>/secrets.yaml.
 #
 # Depends on script.moomoo_ring ("MooMoo: ring profile"), which holds the ring
-# profiles and calls the device's esphome.moomoo_ring action.
+# profiles and calls the device's esphome.moomoo_ring action. A copy lives in
+# home-assistant/scripts/ (with script.moomoo_chaos); the real ones are in HA's
+# scripts.yaml.
 #
 # Exposed surface: one webhook that only accepts calls signed by moomoo.ing
 # (moomoo_ring_check in secrets.yaml) and only the profile names below. The
@@ -78,7 +80,7 @@ automation:
       # Seconds each profile keeps the bell busy (computed from the profile's
       # swings/amplitude/speed/accel/pause, plus ~1 s margin). Update these
       # when you retune a profile in script.moomoo_ring.
-      durations: { tinkle: 3, quiet: 5, loud: 6, obnoxious: 21 }
+      durations: { tinkle: 4, quiet: 8, loud: 3, obnoxious: 10 }
       probe: binary_sensor.living_room_moomoo_bell_at_centre
       # Jan's phone (HA companion app). Friends' rings notify it with reaction buttons.
       notify_action: notify.mobile_app_schmatzphone

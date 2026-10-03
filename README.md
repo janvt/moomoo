@@ -33,7 +33,7 @@ She can add an optional note to a ring, up to 140 characters. It's cleaned serve
 
 Cooldown (10 s, global), rings per hour per friend (12) and the HA answer timeout (45 s) are editable in the Barn office.
 
-HA adds its own cooldown that lasts as long as the profile is actually playing (`durations` in the package: tinkle 3 s, quiet 5 s, loud 6 s, obnoxious 21 s). A ring that arrives mid-swing is denied with "The bell is still swinging" instead of being silently dropped by the firmware.
+HA adds its own cooldown that lasts as long as the profile is actually playing (`durations` in the package: tinkle 4 s, quiet 8 s, loud 3 s, obnoxious 10 s). A ring that arrives mid-swing is denied with "The bell is still swinging" instead of being silently dropped by the firmware.
 
 ## Reactions
 
@@ -126,6 +126,14 @@ Open the printed invite link on your phone and create a passkey. Then invite the
 The webhook only accepts the four profile names. The maintenance buttons (`Test quarter turn`, `Re-home`, `Play tuning`) and the tuning numbers are not referenced anywhere, so the webhook can't reach them. To add a profile, add it to `script.moomoo_ring`, to `allowed` in the package and to `PATTERNS` in [`src/env.ts`](src/env.ts).
 
 "Last rung" on the site is the latest ring HA confirmed. Rings started inside HA, such as "Play tuning", don't count.
+
+### HA scripts
+
+[`home-assistant/scripts/`](home-assistant/scripts) has copies of the two UI-managed scripts the package relies on:
+- [`moomoo_ring.yaml`](home-assistant/scripts/moomoo_ring.yaml): the ring profiles (swings, amplitude, speed, acceleration, pause).
+- [`moomoo_chaos.yaml`](home-assistant/scripts/moomoo_chaos.yaml): chaos mode.
+
+They live in HA's `scripts.yaml`; each file is one entry in that format, so it can be pasted back as-is, or into a script's "Edit in YAML" view without the top-level key. When you retune a profile, update both copies and the `durations` table in the package, so the cooldown and medley timing stay right.
 
 ### HA → backend signature
 
