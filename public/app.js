@@ -478,7 +478,8 @@ function statsCard(s) {
   return h(
     "section",
     { class: "card stats" },
-    h("h2", {}, mine ? "Your stats" : "Stats (everyone)"),
+    h("h2", {}, mine ? "Your moo-tistics" : "Moo-tistics (whole herd)"),
+    terrorMeter(s.terror, mine),
     h(
       "p",
       { class: "hero-stat" },
@@ -494,10 +495,37 @@ function statsCard(s) {
       tile("Longest streak", plural(s.longest_streak_days, "day"), s.current_streak_days ? `current: ${plural(s.current_streak_days, "day")}` : "no current streak"),
       tile("Busiest hour", s.busiest_hour == null ? "–" : `${hour(s.busiest_hour)}–${hour((s.busiest_hour + 1) % 24)}`, s.busiest_hour == null ? null : plural(s.busiest_hour_count, "ring")),
       tile(mine ? "Tried while Jan slept" : "Tries while Jan slept", String(s.tried_while_asleep), s.denied_total ? `${s.denied_total} denied by HA in total` : null),
-      tile("Blocked by the site", String(s.refused_total), refusedBits || null),
+      tile("Blocked by the barn door", String(s.refused_total), refusedBits || null),
     ),
     barList("Rings per profile", Object.entries(s.by_pattern).map(([p, n]) => [`${PATTERN_ICON[p] ?? ""} ${label(p)}`, n, plural(n, "ring")])),
     reactionStats(s.reactions, mine),
+  );
+}
+
+const TERROR_TOP = { heart: "❤️", fire: "🔥", joy: "😂", eggplant: "🍆", unreacted: "rings left on read", asleep: "midnight moos", refused: "cooldown stampedes" };
+
+function terrorMeter(t, mine) {
+  if (!t) return null;
+  const level = t.score >= 80 ? "high" : t.score >= 55 ? "mid" : t.score >= 30 ? "low" : "calm";
+  const diff = t.score - t.week_ago;
+  const fill = h("span", { class: `terror-fill terror-${level}` });
+  fill.style.width = `${t.score}%`; // CSP: set from script, not a style attribute
+  return h(
+    "div",
+    { class: "terror", title: `${t.points} terror points (decayed)` },
+    h("span", { class: "tile-label" }, mine ? "Your Reign of Terror factor" : "Reign of Terror factor (whole herd)"),
+    h("div", { class: "terror-head" }, h("span", { class: "hero-number" }, String(t.score)), h("span", { class: "terror-title" }, `${t.emoji} ${t.title}`)),
+    h("span", { class: "terror-track", role: "meter", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": t.score, "aria-label": "Reign of terror factor" }, fill),
+    h(
+      "span",
+      { class: "tile-sub" },
+      [
+        diff > 0 ? `▲ ${diff} moo than last week` : diff < 0 ? `▼ ${-diff}, moo-ving in the right direction` : "steady as a cow",
+        t.top && `mostly ${TERROR_TOP[t.top] ?? t.top}`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ),
   );
 }
 

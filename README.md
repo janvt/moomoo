@@ -58,6 +58,16 @@ When Jan reacts, from the site or from his HA notification, the friend gets a We
 - **Sending:** the Worker sends pushes itself ([`src/lib/webpush.ts`](src/lib/webpush.ts): RFC 8291 encryption and RFC 8292 VAPID on WebCrypto, no dependencies). It only sends to the real push services (Apple, Google, Mozilla, Microsoft). Subscriptions a push service reports as gone are deleted, and so are a user's subscriptions when they're locked out.
 - **Setup:** `npm run vapid`, then `npx wrangler secret put VAPID_PRIVATE_JWK` with the printed JSON. Without it, push is off and the card says so. Rotating the key invalidates every subscription, so devices have to turn notifications on again.
 
+### Reign of Terror factor
+
+A 0–99 score per friend on the stats card, in [`src/lib/terror.ts`](src/lib/terror.ts):
+
+- **Points per event.** Jan's reaction is the main signal: ❤️ 0.5, unreacted 1, 🔥 2, 😂 3.5, 🍆 8. A try while he slept earns 2.5, and a ring the site refused earns 0.3.
+- **Multipliers on rings that rang.** By profile: tinkle ×0.6, quiet ×0.8, loud ×1, obnoxious ×1.5. Night rings (22:00–07:00 Zurich) get an extra ×1.25.
+- **Decay.** Points have a 7-day half-life.
+- **Score.** `100 × (1 − e^(−points/15))`, capped at 99. One obnoxious 🍆 alone makes a 👑 Cowbell Moo-narch.
+- **Titles.** 🐄 Moo-dest Grazer, 🐮 Udder Mischief-Maker, 🤠 Cattle-ist of Chaos, 👑 Cowbell Moo-narch, 🔥 Bovine Reign of Terror, 🌋 Udderly Unhinged.
+
 ## Setup
 
 Requires Node 22 or newer (pinned via Volta).
@@ -138,6 +148,16 @@ npm run typecheck
 ```
 
 Passkeys work on `http://localhost` in Chrome and Safari. `--local-upstream` in the `dev` script stops wrangler from rewriting the Origin header to `moomoo.ing`, which would otherwise trip the CSRF check.
+
+### Resetting the rings
+
+```bash
+npm run reset-rings -- --remote
+```
+
+This deletes every ring: history, reactions, stats and the terror factor all start over. Users, passkeys, settings and the audit log are kept. Add `--with-refusals` to also forget the "blocked by the barn door" entries. Without `--remote` it targets the local dev database.
+
+Before anything is deleted, it shows what will go, prints a D1 Time Travel bookmark with the undo command (production only), and asks you to type `reset rings`. The reset itself is recorded in the audit log.
 
 ## Security notes
 

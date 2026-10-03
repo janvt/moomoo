@@ -1,0 +1,102 @@
+/**
+ * The Reign of Terror Factor (RTF): 0..100, how much a friend has been
+ * terrorising Jan lately. Pure function, so the formula is easy to tune.
+ *
+ * 1. Every event earns terror points. Jan's reaction is the main signal,
+ *    rising with annoyance: ❤️ liked it < 🔥 slightly annoyed < 😂 surprised
+ *    < 🍆 interrupted sexy time. Unreacted rings, tries while he slept and
+ *    rings the site refused count too.
+ * 2. Rings that rang are scaled by how loud they were, and night rings
+ *    (22:00-07:00 Zurich) count a bit more.
+ * 3. Points decay with a 7-day half-life, so she can redeem herself.
+ * 4. RTF = 100 × (1 − e^(−points / 15)), capped at 99: climbs fast, never hits 100.
+ */
+
+export const TERROR = {
+  reaction: { heart: 0.5, fire: 2, joy: 3.5, eggplant: 8 } as Record<string, number>,
+  unreacted: 1,
+  asleep: 2.5, // HA denied it because Jan was asleep: points for audacity
+  refused: 0.3, // the site said no (cooldown spam etc.): points for persistence
+  intensity: { tinkle: 0.6, quiet: 0.8, loud: 1, obnoxious: 1.5 } as Record<string, number>,
+  night: 1.25,
+  halfLifeDays: 7,
+  scale: 15,
+};
+
+export const TERROR_TITLES: [min: number, emoji: string, title: string][] = [
+  [95, "🌋", "Udderly Unhinged"],
+  [80, "🔥", "Bovine Reign of Terror"],
+  [55, "👑", "Cowbell Moo-narch"],
+  [30, "🤠", "Cattle-ist of Chaos"],
+  [10, "🐮", "Udder Mischief-Maker"],
+  [0, "🐄", "Moo-dest Grazer"],
+];
+
+export interface TerrorRing {
+  pattern: string;
+  status: string;
+  reason: string | null;
+  requested_at: number;
+  reaction?: string | null;
+}
+
+export interface TerrorStats {
+  score: number;
+  emoji: string;
+  title: string;
+  /** Score as it stood 7 days ago, for the trend. */
+  week_ago: number;
+  /** Category with the most (decayed) points: a reaction id, "unreacted", "asleep" or "refused". */
+  top: string | null;
+  points: number;
+}
+
+const DAY_MS = 86_400_000;
+const hourFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zurich", hour: "2-digit", hourCycle: "h23" });
+const isNight = (t: number) => {
+  const h = Number(hourFmt.format(t));
+  return h >= 22 || h < 7;
+};
+
+function points(rings: TerrorRing[], refusedAt: number[], now: number) {
+  const byCategory: Record<string, number> = {};
+  const add = (category: string, p: number, at: number) => {
+    if (at > now) return;
+    const w = p * 0.5 ** ((now - at) / DAY_MS / TERROR.halfLifeDays);
+    byCategory[category] = (byCategory[category] ?? 0) + w;
+  };
+  for (const r of rings) {
+    if (r.status === "rung") {
+      const base = r.reaction ? (TERROR.reaction[r.reaction] ?? TERROR.unreacted) : TERROR.unreacted;
+      const p = base * (TERROR.intensity[r.pattern] ?? 1) * (isNight(r.requested_at) ? TERROR.night : 1);
+      add(r.reaction ?? "unreacted", p, r.requested_at);
+    } else if (r.status === "denied" && r.reason === "asleep") {
+      add("asleep", TERROR.asleep, r.requested_at);
+    }
+  }
+  for (const at of refusedAt) add("refused", TERROR.refused, at);
+  const total = Object.values(byCategory).reduce((a, b) => a + b, 0);
+  const top = Object.entries(byCategory).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  return { total, top };
+}
+
+// Capped at 99: true terror is asymptotic.
+const toScore = (p: number) => Math.min(99, Math.round(100 * (1 - Math.exp(-p / TERROR.scale))));
+
+export function titleFor(score: number) {
+  const [, emoji, title] = TERROR_TITLES.find(([min]) => score >= min)!;
+  return { emoji, title };
+}
+
+/** RTF for a set of a friend's rings and site refusals (timestamps). */
+export function reignOfTerror(rings: TerrorRing[], refusedAt: number[], now = Date.now()): TerrorStats {
+  const current = points(rings, refusedAt, now);
+  const score = toScore(current.total);
+  return {
+    score,
+    ...titleFor(score),
+    week_ago: toScore(points(rings, refusedAt, now - 7 * DAY_MS).total),
+    top: current.total > 0 ? current.top : null,
+    points: Math.round(current.total * 10) / 10,
+  };
+}

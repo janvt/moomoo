@@ -209,3 +209,12 @@ footer p { margin: 0 0 4px; }
 .react.picked { filter: none; opacity: 1; border-color: var(--meadow); background: color-mix(in srgb, var(--meadow) 15%, var(--snow)); }
 .reacted { flex-basis: 100%; font-size: 0.9rem; }
 .tiles-gap { margin-top: 16px; }
+.terror { display: flex; flex-direction: column; gap: 4px; padding: 12px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--snow); }
+.terror-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.terror-title { font-weight: 700; }
+.terror-track { display: block; height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 18%, transparent); overflow: hidden; }
+.terror-fill { display: block; height: 100%; border-radius: 999px; }
+.terror-calm { background: var(--ok); }
+.terror-low { background: var(--meadow); }
+.terror-mid { background: var(--amber); }
+.terror-high { background: var(--red); }

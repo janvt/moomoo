@@ -1,5 +1,6 @@
 import { PATTERNS, REACTIONS, type Env } from "../env";
 import { getDeviceState } from "./db";
+import { reignOfTerror, type TerrorStats } from "./terror";
 
 const TZ = "Europe/Zurich";
 const DAY_MS = 86_400_000;
@@ -40,6 +41,7 @@ export interface RingStats {
   refused_total: number;
   first_ring_at: number | null;
   reactions: ReactionStats;
+  terror: TerrorStats;
 }
 
 export interface ReactionStats {
@@ -61,11 +63,12 @@ export async function ringStats(env: Env, userId: string | null, now = Date.now(
       .bind(userId)
       .all<RingFact>(),
     env.DB.prepare(
-      `SELECT json_extract(detail, '$.reason') AS reason, COUNT(*) AS n FROM audit_log
-       WHERE action = 'ring.refused' AND (?1 IS NULL OR actor_id = ?1) GROUP BY reason`,
+      `SELECT json_extract(a.detail, '$.reason') AS reason, a.created_at, u.role FROM audit_log a
+       LEFT JOIN users u ON u.id = a.actor_id
+       WHERE a.action = 'ring.refused' AND (?1 IS NULL OR a.actor_id = ?1)`,
     )
       .bind(userId)
-      .all<{ reason: string; n: number }>(),
+      .all<{ reason: string; created_at: number; role: string | null }>(),
   ]);
 
   const rung = rings.filter((r) => r.status === "rung");
@@ -89,7 +92,8 @@ export async function ringStats(env: Env, userId: string | null, now = Date.now(
   const today = zurichDay(now);
   const current = days.length && dayDiff(days[days.length - 1], today) <= 1 ? run : 0;
 
-  const refused = Object.fromEntries(refusals.map((r) => [r.reason, r.n]));
+  const refused: Record<string, number> = {};
+  for (const r of refusals) refused[r.reason] = (refused[r.reason] ?? 0) + 1;
   return {
     total_rung: rung.length,
     by_pattern,
@@ -103,9 +107,15 @@ export async function ringStats(env: Env, userId: string | null, now = Date.now(
     tried_while_asleep: rings.filter((r) => r.status === "denied" && r.reason === "asleep").length,
     denied_total: rings.filter((r) => r.status === "denied").length,
     refused,
-    refused_total: refusals.reduce((n, r) => n + r.n, 0),
+    refused_total: refusals.length,
     first_ring_at: rings.length ? Math.min(...rings.map((r) => r.requested_at)) : null,
     reactions: reactionStats(rings),
+    // Only friends can terrorise Jan; his own rings and refusals don't count.
+    terror: reignOfTerror(
+      rings.filter((r) => r.role === "friend"),
+      refusals.filter((r) => r.role === "friend").map((r) => r.created_at),
+      now,
+    ),
   };
 }
 
