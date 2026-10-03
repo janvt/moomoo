@@ -127,6 +127,7 @@ Passkeys work on `http://localhost` in Chrome and Safari. `--local-upstream` in 
 ## Security notes
 
 - The session is an opaque random token, stored hashed, in an `__Host-` cookie that is HttpOnly, Secure and SameSite=Strict. It lasts 30 days.
+- Revoking access: the Barn office's Herd card lists each user's passkeys, sessions and open invites. It can delete a passkey, sign a user out everywhere, cancel invites, or **Lock out** a user (lost phone), which does all three. You can't lock yourself out or delete your own last passkey, and signing yourself out keeps your current session. Admin invites expire after 24 hours, friend invites after 7 days.
 - Every cookie-authenticated mutation must carry `Origin == ORIGIN`. The API never sends CORS headers.
 - Invite tokens and WebAuthn challenges are single use. Invites and sessions are stored only as SHA-256 hashes. An invite is claimed in its own statement before the credential is stored, so two racing registrations can't both succeed.
 - Nothing an anonymous visitor does writes to D1. The login challenge lives in a 5-minute HMAC-signed cookie (`AUTH_COOKIE_SECRET`), not a database row. It is recorded as used only after a passkey signature verifies, which also blocks replays. `/api/auth/*` is rate limited to 20 requests per minute per IP (`AUTH_LIMITER` in `wrangler.jsonc`).

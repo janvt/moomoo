@@ -438,9 +438,15 @@ async function adminView() {
                   h(
                     "li",
                     {},
-                    h("span", {}, `🔑 Passkey ${i + 1}`),
-                    h("span", { class: "muted small" }, `added ${stamp(k.created_at)} · ${k.last_used_at ? `last used ${ago(k.last_used_at)}` : "never used to log in"}`),
-                    h("button", { class: "link danger", onclick: confirmed(`Delete ${u.name}'s passkey ${i + 1}? That device can't log in any more.`, () => api("DELETE", `/admin/credentials/${encodeURIComponent(k.id)}`), "Passkey deleted.") }, "Delete"),
+                    h(
+                      "div",
+                      {},
+                      h("div", {}, `🔑 Passkey ${i + 1}`),
+                      h("div", { class: "muted small" }, `added ${stamp(k.created_at)} · ${k.last_used_at ? `last used ${ago(k.last_used_at)}` : "never used to log in"}`),
+                    ),
+                    // Your own last passkey can't be deleted (the server refuses too).
+                    !(u.is_me && u.passkeys.length === 1) &&
+                      h("button", { class: "link danger", onclick: confirmed(`Delete ${u.name}'s passkey ${i + 1}? That device can't log in any more.`, () => api("DELETE", `/admin/credentials/${encodeURIComponent(k.id)}`), "Passkey deleted.") }, "Delete"),
                   ),
                 ),
               )
