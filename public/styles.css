@@ -221,3 +221,6 @@ footer p { margin: 0 0 4px; }
 .ring-queued .st { color: var(--amber); }
 .ring-note { width: 100%; margin: 0 0 10px; }
 .history .note { flex-basis: 100%; font-style: italic; overflow-wrap: anywhere; }
+.storm { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 20; }
+.storm-emoji { position: absolute; bottom: -80px; line-height: 1; will-change: transform, opacity; }
+.storm-calm { bottom: auto; top: 45%; left: 50%; }

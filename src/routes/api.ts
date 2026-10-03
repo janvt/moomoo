@@ -20,10 +20,18 @@ api.get("/me", async (c) => {
   c.executionCtx.waitUntil(maybePlayWakeQueue(c.env));
   const user = c.get("user");
   const settings = await getSettings(c.env);
-  const [state, cooldown, pending] = await Promise.all([
+  const [state, cooldown, pending, unseen] = await Promise.all([
     getDeviceState(c.env),
     cooldownRemaining(c.env, settings.cooldown_seconds),
     c.env.DB.prepare("SELECT * FROM rings WHERE status = 'pending' ORDER BY requested_at DESC LIMIT 1").first<RingRow>(),
+    // Jan's newest reaction on her rings that she hasn't seen yet (plays the emoji storm).
+    c.env.DB.prepare(
+      `SELECT r.id AS ring_id, r.pattern, r.reaction, r.reacted_at FROM rings r JOIN users u ON u.id = r.user_id
+       WHERE r.user_id = ? AND r.reaction IS NOT NULL AND r.reacted_at > COALESCE(u.reactions_seen_at, 0)
+       ORDER BY r.reacted_at DESC LIMIT 1`,
+    )
+      .bind(user.id)
+      .first<{ ring_id: string; pattern: string; reaction: string; reacted_at: number }>(),
   ]);
   return c.json({
     user,
@@ -32,6 +40,7 @@ api.get("/me", async (c) => {
     ha: await getHaStatus(c.env, state),
     cooldown_seconds: cooldown,
     pending_ring: pending,
+    unseen_reaction: unseen,
     // Changes with every deploy; open pages reload when it does.
     version: c.env.CF_VERSION_METADATA?.id ?? "dev",
   });
@@ -74,4 +83,15 @@ api.get("/rings", async (c) => {
 api.get("/stats", async (c) => {
   const user = c.get("user");
   return c.json(await ringStats(c.env, user.role === "admin" ? null : user.id));
+});
+
+/** The page played the emoji storm: everything up to this reaction is seen. */
+api.post("/reactions/seen", async (c) => {
+  const { reacted_at } = await c.req.json<{ reacted_at?: unknown }>().catch(() => ({ reacted_at: undefined }));
+  if (typeof reacted_at !== "number" || !Number.isFinite(reacted_at)) return c.json({ error: "bad_request" }, 400);
+  // Never in the future, so a bad client can't mute storms that haven't happened yet.
+  await c.env.DB.prepare("UPDATE users SET reactions_seen_at = MAX(COALESCE(reactions_seen_at, 0), MIN(?, ?)) WHERE id = ?")
+    .bind(reacted_at, Date.now(), c.get("user").id)
+    .run();
+  return c.json({ ok: true });
 });

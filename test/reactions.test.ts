@@ -61,3 +61,44 @@ describe("reactions", () => {
     expect(await reactionOf(ring)).toBe("joy");
   });
 });
+
+describe("reaction storm", () => {
+  const me = async (cookie: string) => ((await (await call(cookie, "GET", "/api/me")).json()) as any).unseen_reaction;
+
+  it("reports Jan's newest unseen reaction once, until she's seen it", async () => {
+    const jan = await makeUser("s-jan", "admin");
+    const elly = await makeUser("s-elly");
+    const older = await ringBy(elly.id);
+    const newer = await ringBy(elly.id);
+    expect(await me(elly.cookie)).toBeNull();
+
+    await call(jan.cookie, "PUT", `/api/admin/rings/${older}/reaction`, { reaction: "heart" });
+    await new Promise((r) => setTimeout(r, 5));
+    await call(jan.cookie, "PUT", `/api/admin/rings/${newer}/reaction`, { reaction: "eggplant" });
+    const unseen = await me(elly.cookie);
+    expect(unseen).toMatchObject({ ring_id: newer, reaction: "eggplant", pattern: "loud" });
+
+    await call(elly.cookie, "POST", "/api/reactions/seen", { reacted_at: unseen.reacted_at });
+    expect(await me(elly.cookie)).toBeNull();
+
+    // Changing a reaction is a new one: another storm.
+    await new Promise((r) => setTimeout(r, 5));
+    await call(jan.cookie, "PUT", `/api/admin/rings/${older}/reaction`, { reaction: "joy" });
+    expect(await me(elly.cookie)).toMatchObject({ ring_id: older, reaction: "joy" });
+  });
+
+  it("can't be marked seen into the future", async () => {
+    const jan = await makeUser("s-jan2", "admin");
+    const elly = await makeUser("s-elly2");
+    await call(elly.cookie, "POST", "/api/reactions/seen", { reacted_at: Date.now() + 86_400_000 });
+    const ring = await ringBy(elly.id);
+    await new Promise((r) => setTimeout(r, 5));
+    await call(jan.cookie, "PUT", `/api/admin/rings/${ring}/reaction`, { reaction: "fire" });
+    expect(await me(elly.cookie)).toMatchObject({ reaction: "fire" });
+  });
+
+  it("never storms Jan himself", async () => {
+    const jan = await makeUser("s-jan3", "admin");
+    expect(await me(jan.cookie)).toBeNull();
+  });
+});

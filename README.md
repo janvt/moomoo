@@ -54,6 +54,10 @@ Inputs beyond the `rings` table:
 - HA sends a `reason` code with each denial (`asleep`, `offline`, `swinging`, `misconfigured`, `unknown_pattern`), stored in `rings.reason`.
 - When an HA push arrives after more than 30 minutes of silence, the gap is logged as `ha.back`.
 
+### Reaction storm
+
+When Jan reacts, the friend's page plays an iMessage-style storm: about 36 copies of the emoji float up the screen over about 3 seconds, with a toast like "Jan reacted 🔥 to your loud ring". It plays live, within 15 seconds, if she has MooMoo open, otherwise the next time she opens it. `/api/me` reports her newest unseen reaction, and `POST /api/reactions/seen` marks it seen after it plays. Tracking this server-side (`users.reactions_seen_at`) means it plays once across Safari and the Home Screen app. With Reduce Motion on, a single emoji pops in the middle instead.
+
 ### Push notifications to the friend
 
 When Jan reacts, from the site or from his HA notification, the friend gets a Web Push notification on her phone: "Jan reacted 🔥 to your obnoxious ring". Clearing a reaction sends nothing.

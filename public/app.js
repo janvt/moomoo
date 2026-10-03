@@ -305,6 +305,7 @@ async function bellView() {
   async function refresh() {
     me = await api("GET", "/me");
     reloadIfNewVersion(me);
+    maybeStorm(me);
     cooldown = me.cooldown_seconds;
     pending = me.pending_ring;
     renderStatus();
@@ -382,6 +383,7 @@ async function bellView() {
   renderStatus();
   renderButtons();
   if (pending) pollRing(pending.id);
+  maybeStorm(me);
 
   timers.push(
     setInterval(() => {
@@ -400,6 +402,60 @@ async function bellView() {
     refresh().catch(() => {});
     api("GET", "/rings?limit=10").then((r) => renderHistory(r.rings), () => {});
   }
+}
+
+// ---------- reaction storm ----------
+// iMessage-style: a burst of the reaction emoji floats up across the screen.
+function emojiStorm(emoji, count = 36) {
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const layer = h("div", { class: "storm", "aria-hidden": "true" });
+  document.body.append(layer);
+  const n = calm ? 1 : count;
+  const rise = innerHeight + 160;
+  let finished = 0;
+  for (let i = 0; i < n; i++) {
+    const el = h("span", { class: calm ? "storm-emoji storm-calm" : "storm-emoji" }, emoji);
+    // Set from script: the CSP forbids inline style attributes.
+    el.style.fontSize = `${calm ? 96 : 22 + Math.random() * 42}px`;
+    if (!calm) el.style.left = `${Math.random() * 96}%`;
+    layer.append(el);
+    const sway = (Math.random() - 0.5) * 140;
+    const tilt = (Math.random() - 0.5) * 70;
+    const anim = calm
+      ? el.animate(
+          [
+            { opacity: 0, transform: "translate(-50%, -50%) scale(0.6)" },
+            { opacity: 1, transform: "translate(-50%, -50%) scale(1.15)", offset: 0.3 },
+            { opacity: 0, transform: "translate(-50%, -50%) scale(1.2)" },
+          ],
+          { duration: 1800, easing: "ease-out", fill: "both" },
+        )
+      : el.animate(
+          [
+            { opacity: 0, transform: "translate(0, 0) rotate(0deg) scale(0.5)" },
+            { opacity: 1, offset: 0.08 },
+            { opacity: 1, transform: `translate(${sway * 0.6}px, ${-rise * 0.55}px) rotate(${tilt * 0.6}deg) scale(1)`, offset: 0.6 },
+            { opacity: 0, transform: `translate(${sway}px, ${-rise}px) rotate(${tilt}deg) scale(1.1)` },
+          ],
+          { duration: 2200 + Math.random() * 1500, delay: Math.random() * 900, easing: "cubic-bezier(.2,.65,.3,1)", fill: "both" },
+        );
+    anim.onfinish = () => {
+      el.remove();
+      if (++finished === n) layer.remove();
+    };
+  }
+}
+
+let stormedAt = 0;
+/** Plays the storm for Jan's newest unseen reaction once, then marks it seen. */
+function maybeStorm(m) {
+  const r = m?.unseen_reaction;
+  if (!r || r.reacted_at <= stormedAt || document.hidden) return;
+  stormedAt = r.reacted_at;
+  const emoji = REACTIONS[r.reaction] ?? "🐄";
+  emojiStorm(emoji);
+  toast(`Jan reacted ${emoji} to your ${r.pattern} ring`, "ok");
+  api("POST", "/reactions/seen", { reacted_at: r.reacted_at }).catch(() => {});
 }
 
 // ---------- notifications (Web Push) ----------
