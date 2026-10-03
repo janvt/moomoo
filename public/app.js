@@ -50,7 +50,13 @@ function toast(text, kind = "info") {
 // ---------- shell ----------
 let me = null;
 let timers = [];
-const clearTimers = () => (timers.forEach(clearInterval), (timers = []));
+// Called when the tab becomes visible again; set by the current view.
+let onVisible = null;
+const clearTimers = () => (timers.forEach(clearInterval), (timers = []), (onVisible = null));
+// A background tab (e.g. a forgotten desktop tab) shouldn't poll the API all day.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) onVisible?.();
+});
 
 function shell(...content) {
   const nav = me
@@ -346,11 +352,16 @@ async function bellView() {
       else renderButtons();
     }, 1000),
     setInterval(() => {
-      refresh().catch(() => {});
-      // Picks up Jan's reactions (and rings from other devices) without a reload.
-      api("GET", "/rings?limit=10").then((r) => renderHistory(r.rings), () => {});
+      if (!document.hidden) poll();
     }, 15000),
   );
+  onVisible = poll;
+
+  // Also picks up Jan's reactions (and rings from other devices) without a reload.
+  function poll() {
+    refresh().catch(() => {});
+    api("GET", "/rings?limit=10").then((r) => renderHistory(r.rings), () => {});
+  }
 }
 
 // ---------- stats ----------

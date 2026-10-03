@@ -32,11 +32,10 @@
 	"ratelimits": [
 		{ "name": "AUTH_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
 	],
-	// Marks unanswered rings lost and expires sessions/challenges.
+	// Hourly housekeeping: marks unanswered rings lost and expires sessions/challenges.
+	// The same sweep also runs on page loads, so this only matters when nobody visits.
 	"triggers": {
-		"crons": [
-			"*/5 * * * *"
-		]
+		"crons": ["0 * * * *"]
 	},
 	"vars": {
 		"RP_ID": "moomoo.ing",
