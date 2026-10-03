@@ -219,13 +219,17 @@ async function bellView() {
     const online = s.stale || s.online == null ? ["unknown", "Bell status unknown"] : s.online ? ["ok", "Bell online"] : ["bad", "Bell offline"];
     const sleep = s.stale || s.sleep == null ? null : s.sleep ? ["sleep", "Jan is asleep 🌙"] : ["ok", "Jan is awake"];
     const home = s.stale || s.home == null ? null : s.home ? ["ok", "Jan is home 🏠"] : ["unknown", "Jan is out"];
+    const muted = !s.stale && s.muted === true;
     status.replaceChildren(
       ...[
       h("span", { class: `pill pill-${online[0]}` }, online[1]),
+      muted && h("span", { class: "pill pill-bad" }, "🔇 MooMoo is on mute"),
       home && h("span", { class: `pill pill-${home[0]}` }, home[1]),
       sleep && h("span", { class: `pill pill-${sleep[0]}` }, sleep[1]),
       h("span", { class: "pill" }, s.last_ring ? `Last rung ${ago(s.last_ring.at)} (${s.last_ring.pattern})` : "Never rung"),
-      s.sleep && !s.stale && h("p", { class: "muted small" }, "The barn will probably say no right now. You can still try."),
+      muted
+        ? h("p", { class: "muted small" }, "Jan hit the big snooze button. Rings are refused until he unmutes.")
+        : s.sleep && !s.stale && h("p", { class: "muted small" }, "The barn will probably say no right now. You can still try."),
       ].filter(Boolean),
     );
   }
@@ -348,10 +352,10 @@ async function bellView() {
         ? list.map((r) =>
             h(
               "li",
-              { class: `ring-${r.status}` },
+              { class: r.queued ? "ring-queued" : `ring-${r.status}` },
               h("span", { class: "when" }, stamp(r.requested_at)),
               h("span", {}, `${PATTERN_ICON[r.pattern] ?? ""} ${r.pattern}`, isAdmin && r.user_name ? h("span", { class: "muted small" }, ` · ${r.user_name}`) : null),
-              h("span", { class: "st" }, STATUS_TEXT[r.status]),
+              h("span", { class: "st" }, r.queued ? "queued ⏰" : STATUS_TEXT[r.status]),
               r.message && h("span", { class: "msg" }, r.message),
               reactionRow(r),
             ),
@@ -738,6 +742,7 @@ async function adminView() {
               cooldown_seconds: Number(f.cooldown_seconds.value),
               hourly_limit: Number(f.hourly_limit.value),
               ring_timeout_seconds: Number(f.ring_timeout_seconds.value),
+              wake_queue_max: Number(f.wake_queue_max.value),
             });
             toast("Rules saved.", "ok");
             reload();
@@ -749,6 +754,7 @@ async function adminView() {
       field("cooldown_seconds", "Cooldown (s)", s.cooldown_seconds),
       field("hourly_limit", "Rings per hour per friend", s.hourly_limit),
       field("ring_timeout_seconds", "HA answer timeout (s)", s.ring_timeout_seconds),
+      field("wake_queue_max", "Wake-up queue: max rings (0 = off)", s.wake_queue_max),
       h("button", { class: "btn" }, "Save rules"),
     ),
   );

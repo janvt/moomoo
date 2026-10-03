@@ -3,6 +3,7 @@ import { PATTERNS, isPattern, type AppEnv } from "../env";
 import { getDeviceState, getHaStatus, getSettings, sweep } from "../lib/db";
 import { cooldownRemaining, requestRing, type RingRow } from "../lib/rings";
 import { ringStats } from "../lib/stats";
+import { maybePlayWakeQueue } from "../lib/wakequeue";
 
 export const api = new Hono<AppEnv>();
 
@@ -15,6 +16,8 @@ export function clampLimit(raw: string | undefined, fallback = 50, max = 200): n
 
 api.get("/me", async (c) => {
   await sweep(c.env);
+  // Picks up a wake-up queue a missed state push or a failed medley left behind.
+  c.executionCtx.waitUntil(maybePlayWakeQueue(c.env));
   const user = c.get("user");
   const settings = await getSettings(c.env);
   const [state, cooldown, pending] = await Promise.all([

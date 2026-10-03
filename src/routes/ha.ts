@@ -5,6 +5,7 @@ import { STATE_STALE_MS, audit } from "../lib/db";
 import { notifyReaction } from "../lib/push";
 import { setReaction } from "../lib/reactions";
 import { resolveRing } from "../lib/rings";
+import { maybePlayWakeQueue, medleyProgress } from "../lib/wakequeue";
 
 /** Accept pushes signed within this window either side of now. */
 export const REPLAY_WINDOW_S = 300;
@@ -12,7 +13,8 @@ const MAX_BODY = 4096;
 
 export const ha = new Hono<AppEnv>();
 
-type StateEvent = { type: "state"; sleep?: unknown; home?: unknown; online?: unknown };
+type StateEvent = { type: "state"; sleep?: unknown; home?: unknown; muted?: unknown; online?: unknown };
+type MedleyProgressEvent = { type: "medley_progress"; medley_id?: unknown; index?: unknown };
 type ReactionEvent = { type: "reaction"; ring_id?: unknown; reaction?: unknown };
 type RingResultEvent = { type: "ring_result"; ring_id?: unknown; status?: unknown; message?: unknown; reason?: unknown };
 
@@ -40,7 +42,7 @@ ha.post("/events", async (c) => {
     .run();
   if (fresh.meta.changes !== 1) return c.json({ error: "replay" }, 409);
 
-  let event: StateEvent | RingResultEvent | ReactionEvent;
+  let event: StateEvent | RingResultEvent | ReactionEvent | MedleyProgressEvent;
   try {
     event = JSON.parse(new TextDecoder().decode(raw));
   } catch {
@@ -55,14 +57,16 @@ ha.post("/events", async (c) => {
     // Fields HA couldn't determine (null) keep their previous value.
     const stmts = [
       c.env.DB.prepare(
-        "UPDATE device_state SET sleep = COALESCE(?1, sleep), online = COALESCE(?2, online), home = COALESCE(?4, home), updated_at = ?3 WHERE id = 1",
-      ).bind(bool(e.sleep), bool(e.online), now, bool(e.home)),
+        "UPDATE device_state SET sleep = COALESCE(?1, sleep), online = COALESCE(?2, online), home = COALESCE(?4, home), muted = COALESCE(?5, muted), updated_at = ?3 WHERE id = 1",
+      ).bind(bool(e.sleep), bool(e.online), now, bool(e.home), bool(e.muted)),
     ];
     // HA was quiet long enough to count as down: record the outage for the stats.
     if (prev?.updated_at && now - prev.updated_at > STATE_STALE_MS) {
       stmts.push(audit(c.env, null, "ha.back", { quiet_since: prev.updated_at, gap_ms: now - prev.updated_at }));
     }
     await c.env.DB.batch(stmts);
+    // Jan woke up (or the bell came back while he's awake): play the wake-up queue.
+    if (e.sleep === false) c.executionCtx.waitUntil(maybePlayWakeQueue(c.env));
     return c.json({ ok: true });
   }
 
@@ -76,6 +80,15 @@ ha.post("/events", async (c) => {
     const updated = await resolveRing(c.env, e.ring_id, e.status, message, reason);
     await audit(c.env, null, `ring.${e.status}`, { ring_id: e.ring_id, message, reason, applied: updated }).run();
     return c.json({ ok: true, applied: updated });
+  }
+
+  // HA just played one ring of a wake-up medley.
+  if (event?.type === "medley_progress") {
+    const e = event as MedleyProgressEvent;
+    if (typeof e.medley_id !== "string" || !Number.isInteger(e.index) || (e.index as number) < 0 || (e.index as number) > 50) {
+      return c.json({ error: "bad_event" }, 400);
+    }
+    return c.json({ ok: true, applied: await medleyProgress(c.env, e.medley_id, e.index as number) });
   }
 
   // Jan tapped a reaction on HA's "she rang" notification.

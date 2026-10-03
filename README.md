@@ -58,6 +58,19 @@ When Jan reacts, from the site or from his HA notification, the friend gets a We
 - **Sending:** the Worker sends pushes itself ([`src/lib/webpush.ts`](src/lib/webpush.ts): RFC 8291 encryption and RFC 8292 VAPID on WebCrypto, no dependencies). It only sends to the real push services (Apple, Google, Mozilla, Microsoft). Subscriptions a push service reports as gone are deleted, and so are a user's subscriptions when they're locked out.
 - **Setup:** `npm run vapid`, then `npx wrangler secret put VAPID_PRIVATE_JWK` with the printed JSON. Without it, push is off and the card says so. Rotating the key invalidates every subscription, so devices have to turn notifications on again.
 
+### Wake-up medley ⏰
+
+Rings HA denies because Jan is asleep aren't lost. They join a queue (at most `wake_queue_max`, 10 by default, set under Rules in the Barn office; 0 turns it off), and her history shows "queued ⏰".
+
+- **When Jan wakes up** (`input_boolean.awake` turns on), HA's state push makes the site send one signed medley request, `pattern: "medley:tinkle,loud,…"`, in the order she rang. The list is part of the signed pattern. The same check also runs on page loads and from the hourly cron, in case a push was missed.
+- **HA plays them one after another,** waiting each profile's duration. The cooldown timer covers the whole medley. After each ring HA sends a signed `medley_progress` event. The site then marks that ring as rung, with "Played in the wake-up medley ⏰", and pushes to whoever queued it: "Jan's up! Your loud ring just played (2 of 3)".
+- **Failure handling.** If HA denies the medley (muted, back asleep, offline, mid-swing), its rings **fail**, with HA's reason ("Wake-up medley denied: …"). If the request never reaches HA, or HA starts but never finishes, the unplayed rings return to the queue (after 10 minutes in the second case). Played rings keep reason `asleep`, so they still count as "tried while Jan slept" and earn audacity points in the terror factor.
+- **HA ring automation mode.** It runs in `parallel` mode so a long medley doesn't hold up new webhooks.
+
+### Global mute 🔇
+
+`input_boolean.moomoo_mute` in HA silences everything: rings from moomoo.ing are denied first thing, before the sleep check, with reason `muted`. That means muted rings aren't queued, and a medley started while muted fails. `script.moomoo_ring` (dashboard tiles) and `script.moomoo_chaos` also stop when it's on. HA includes the mute in its state updates, and the site shows a "🔇 MooMoo is on mute" pill. The ESPHome "Play tuning" button talks to the device directly and isn't covered.
+
 ### Reign of Terror factor
 
 A 0–99 score per friend on the stats card, in [`src/lib/terror.ts`](src/lib/terror.ts):

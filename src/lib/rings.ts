@@ -65,30 +65,36 @@ async function checkRing(env: Env, user: User): Promise<Refusal | null> {
   return null;
 }
 
+/**
+ * Signed webhook call to HA. HA rejects calls without a valid, fresh signature,
+ * so the URL alone isn't enough. Returns a failure description, or null.
+ */
+export async function callHa(env: Env, pattern: string, ringId: string, extra: Record<string, unknown> = {}): Promise<string | null> {
+  try {
+    if (!env.HA_RING_SECRET) throw new Error("HA_RING_SECRET is not set");
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = await ringSignature(env.HA_RING_SECRET, ts, pattern, ringId);
+    const r = await fetch(env.HA_WEBHOOK_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pattern, ring_id: ringId, ts, sig, ...extra }),
+      signal: AbortSignal.timeout(8000),
+    });
+    return r.ok ? null : `HA answered ${r.status}`;
+  } catch (e) {
+    return (e as Error).message || "network error";
+  }
+}
+
 async function sendRing(env: Env, user: User, pattern: Pattern): Promise<RingOutcome> {
   const id = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO rings (id, user_id, pattern, status, requested_at) VALUES (?, ?, ?, 'pending', ?)")
     .bind(id, user.id, pattern, Date.now())
     .run();
 
-  let failure: string | null = null;
-  try {
-    if (!env.HA_RING_SECRET) throw new Error("HA_RING_SECRET is not set");
-    // HA rejects calls without a valid, fresh signature, so the URL alone isn't enough.
-    const ts = Math.floor(Date.now() / 1000);
-    const sig = await ringSignature(env.HA_RING_SECRET, ts, pattern, id);
-    const r = await fetch(env.HA_WEBHOOK_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      // `from` and `notify` only shape HA's notification to Jan (friends' rings get one,
-      // with reaction buttons); they're display data, outside the signature.
-      body: JSON.stringify({ pattern, ring_id: id, ts, sig, from: user.name, notify: user.role === "friend" }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!r.ok) failure = `HA answered ${r.status}`;
-  } catch (e) {
-    failure = (e as Error).message || "network error";
-  }
+  // `from` and `notify` only shape HA's notification to Jan (friends' rings get one,
+  // with reaction buttons); they're display data, outside the signature.
+  const failure = await callHa(env, pattern, id, { from: user.name, notify: user.role === "friend" });
 
   if (failure) {
     await env.DB.batch([
@@ -107,7 +113,11 @@ async function sendRing(env: Env, user: User, pattern: Pattern): Promise<RingOut
   return { ok: true, ring: ring! };
 }
 
-/** Applies HA's verdict. Only pending rings can be resolved. */
+/**
+ * Applies HA's verdict. Only pending rings can be resolved. A ring denied because
+ * Jan is asleep joins the wake-up queue (up to wake_queue_max). A verdict for a
+ * wake-up medley id is handled by resolveMedley.
+ */
 export async function resolveRing(
   env: Env,
   ringId: string,
@@ -120,5 +130,35 @@ export async function resolveRing(
   )
     .bind(status, message, reason, Date.now(), ringId)
     .run();
-  return res.meta.changes === 1;
+  if (res.meta.changes !== 1) return resolveMedley(env, ringId, status, message);
+
+  if (status === "denied" && reason === "asleep") {
+    const { wake_queue_max } = await getSettings(env);
+    // Joins the queue only while there's room; atomic, so concurrent denials can't overfill it.
+    await env.DB.prepare(
+      `UPDATE rings SET queued = 1, message = COALESCE(message || ' ', '') || 'Queued for when Jan wakes up ⏰'
+       WHERE id = ?1 AND (SELECT COUNT(*) FROM rings WHERE queued = 1) < ?2`,
+    )
+      .bind(ringId, wake_queue_max)
+      .run();
+  }
+  return true;
+}
+
+/**
+ * HA's verdict on a whole medley: "rung" means it started playing (each ring is
+ * then confirmed via medley_progress); "denied" fails all of its rings.
+ */
+async function resolveMedley(env: Env, medleyId: string, status: "rung" | "denied", message: string | null): Promise<boolean> {
+  const stmt =
+    status === "rung"
+      ? // Started: give it time to play all rings before treating leftovers as lost.
+        env.DB.prepare("UPDATE rings SET medley_sent_at = ? WHERE medley_id = ? AND queued = 1").bind(Date.now(), medleyId)
+      : env.DB.prepare(
+          `UPDATE rings SET status = 'failed', queued = NULL, medley_id = NULL, medley_sent_at = NULL, resolved_at = ?1,
+             message = 'Wake-up medley denied' || COALESCE(': ' || ?2, '.')
+           WHERE medley_id = ?3 AND queued = 1`,
+        ).bind(Date.now(), message, medleyId);
+  const res = await stmt.run();
+  return res.meta.changes > 0;
 }

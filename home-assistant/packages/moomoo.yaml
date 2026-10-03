@@ -24,6 +24,13 @@ timer:
     name: MooMoo cooldown
     duration: "00:00:10"
 
+input_boolean:
+  # Global mute: no ringing at all, from moomoo.ing, the wake-up medley, the
+  # dashboard (script.moomoo_ring) or chaos (script.moomoo_chaos).
+  moomoo_mute:
+    name: MooMoo mute
+    icon: mdi:bell-off
+
 input_text:
   # Last ring_id HA accepted from moomoo.ing, so a captured request can't be
   # replayed within its 60 s freshness window.
@@ -53,9 +60,13 @@ automation:
       Called by moomoo.ing with a signed {"pattern", "ring_id", "ts", "sig"}.
       Unsigned, stale or replayed calls are dropped and raise a notification.
       Otherwise HA has the final say (sleep, availability, cooldown), plays the
-      profile via script.moomoo_ring and reports the verdict back.
-    mode: queued
-    max: 5
+      profile via script.moomoo_ring and reports the verdict back. A pattern
+      "medley:a,b,c" is the wake-up medley: rings queued while Jan slept,
+      played one after another, each reported back as it plays.
+    # Parallel, so a minute-long medley doesn't hold up new webhooks; the
+    # cooldown timer keeps rings from overlapping on the bell.
+    mode: parallel
+    max: 10
     triggers:
       - trigger: webhook
         webhook_id: !secret moomoo_webhook_id
@@ -83,11 +94,16 @@ automation:
       replayed: "{{ ring_id != '' and ring_id == states('input_text.moomoo_last_ring_id') }}"
       # Empty when the ring may go ahead; otherwise a short code for the site's
       # stats. The friend sees the matching message below.
+      is_medley: "{{ pattern.startswith('medley:') }}"
+      medley: "{{ pattern[7:].split(',') if is_medley else [] }}"
       reason: >-
         {%- if not signed or not fresh or replayed -%}
           unauthorized
-        {%- elif pattern not in allowed -%}
+        {%- elif (not is_medley and pattern not in allowed)
+              or (is_medley and (medley | length == 0 or medley | length > 20 or medley | reject('in', allowed) | list | length > 0)) -%}
           unknown_pattern
+        {%- elif is_state('input_boolean.moomoo_mute', 'on') -%}
+          muted
         {%- elif is_state('input_boolean.awake', 'off') -%}
           asleep
         {%- elif 'script.moomoo_ring' not in states.script | map(attribute='entity_id') | list
@@ -100,6 +116,7 @@ automation:
         {%- endif -%}
       messages:
         unknown_pattern: "The cow doesn't know that pattern."
+        muted: "MooMoo is on mute 🔇. Jan hit the big snooze button."
         asleep: "Jan is asleep. The bell is asleep. Even the cow is asleep. Try again in the morning."
         misconfigured: "The bell is misconfigured. Jan has been notified (not really, tell him)."
         offline: "The bell is offline."
@@ -136,6 +153,45 @@ automation:
                 reason: "{{ reason }}"
                 message: "{{ messages.get(reason, reason) }}"
         else:
+          - if: "{{ is_medley }}"
+            then:
+              # Wake-up medley: keep the cooldown running for the whole thing,
+              # confirm it started, then report each ring as it plays.
+              - action: timer.start
+                target:
+                  entity_id: timer.moomoo_cooldown
+                data:
+                  duration: >-
+                    {%- set ns = namespace(t=0) -%}
+                    {%- for p in medley -%}{%- set ns.t = ns.t + durations.get(p, 10) + 1 -%}{%- endfor -%}
+                    {{ ns.t }}
+              - action: rest_command.moomoo_push
+                continue_on_error: true
+                data:
+                  ts: "{{ now().timestamp() | int }}"
+                  event:
+                    type: ring_result
+                    ring_id: "{{ ring_id }}"
+                    status: rung
+                    message: ""
+              - repeat:
+                  for_each: "{{ medley }}"
+                  sequence:
+                    - action: script.moomoo_ring
+                      data:
+                        profile: "{{ repeat.item }}"
+                    - action: rest_command.moomoo_push
+                      continue_on_error: true
+                      data:
+                        ts: "{{ now().timestamp() | int }}"
+                        event:
+                          type: medley_progress
+                          medley_id: "{{ ring_id }}"
+                          index: "{{ repeat.index - 1 }}"
+                    # Let this ring finish before the next one.
+                    - delay:
+                        seconds: "{{ durations.get(repeat.item, 10) + 1 }}"
+              - stop: "Medley played"
           - action: timer.start
             target:
               entity_id: timer.moomoo_cooldown
@@ -204,12 +260,14 @@ automation:
 
   - id: moomoo_push_state
     alias: "MooMoo: push state to moomoo.ing"
-    description: Keeps the website's "online / asleep / home" up to date.
+    description: Keeps the website's "online / asleep / home / muted" up to date.
     mode: queued
     max: 3
     triggers:
       - trigger: state
         entity_id: input_boolean.awake
+      - trigger: state
+        entity_id: input_boolean.moomoo_mute
       # Home/away only; moves between other zones don't matter. Jan's iPhone, not
       # person.jan: the person also follows the iPad, which never leaves home.
       - trigger: state
@@ -239,6 +297,7 @@ automation:
             type: state
             # Jan's helper is inverted: awake off means asleep.
             sleep: "{{ is_state('input_boolean.awake', 'off') }}"
+            muted: "{{ is_state('input_boolean.moomoo_mute', 'on') }}"
             # Only whether Jan is home, never where he is.
             # null when HA doesn't know yet (e.g. right after a restart): the site keeps the last value.
             home: "{{ is_state('device_tracker.iphone', 'home') if states('device_tracker.iphone') not in ['unknown', 'unavailable'] else none }}"

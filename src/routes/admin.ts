@@ -139,7 +139,9 @@ admin.put("/settings", async (c) => {
   for (const key of SETTING_KEYS) {
     if (!(key in body)) continue;
     const n = Number(body[key]);
-    if (!Number.isInteger(n) || n < 0 || n > 86400) return c.json({ error: "bad_setting", message: `${key} must be a whole number.` }, 400);
+    // HA plays medleys of at most 20 rings.
+    const max = key === "wake_queue_max" ? 20 : 86400;
+    if (!Number.isInteger(n) || n < 0 || n > max) return c.json({ error: "bad_setting", message: `${key} must be a whole number from 0 to ${max}.` }, 400);
     updates.push([key, String(n)]);
   }
   if (!updates.length) return c.json({ error: "nothing_to_update" }, 400);

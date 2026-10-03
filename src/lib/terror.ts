@@ -66,12 +66,12 @@ function points(rings: TerrorRing[], refusedAt: number[], now: number) {
     byCategory[category] = (byCategory[category] ?? 0) + w;
   };
   for (const r of rings) {
+    // Audacity points for trying while Jan slept, even if it later played at wake-up.
+    if (r.reason === "asleep") add("asleep", TERROR.asleep, r.requested_at);
     if (r.status === "rung") {
       const base = r.reaction ? (TERROR.reaction[r.reaction] ?? TERROR.unreacted) : TERROR.unreacted;
       const p = base * (TERROR.intensity[r.pattern] ?? 1) * (isNight(r.requested_at) ? TERROR.night : 1);
       add(r.reaction ?? "unreacted", p, r.requested_at);
-    } else if (r.status === "denied" && r.reason === "asleep") {
-      add("asleep", TERROR.asleep, r.requested_at);
     }
   }
   for (const at of refusedAt) add("refused", TERROR.refused, at);

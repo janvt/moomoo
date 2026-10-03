@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv, Env } from "./env";
 import { sweep } from "./lib/db";
+import { maybePlayWakeQueue } from "./lib/wakequeue";
 import { requireAdmin, requireSameOrigin, requireUser } from "./lib/session";
 import { admin } from "./routes/admin";
 import { api } from "./routes/api";
@@ -46,6 +47,6 @@ app.onError((err, c) => {
 export default {
   fetch: app.fetch,
   async scheduled(_controller, env, ctx) {
-    ctx.waitUntil(sweep(env));
+    ctx.waitUntil(sweep(env).then(() => maybePlayWakeQueue(env)));
   },
 } satisfies ExportedHandler<Env>;

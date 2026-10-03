@@ -104,7 +104,8 @@ export async function ringStats(env: Env, userId: string | null, now = Date.now(
     current_streak_days: current,
     busiest_hour: busiestCount > 0 ? hours.indexOf(busiestCount) : null,
     busiest_hour_count: busiestCount,
-    tried_while_asleep: rings.filter((r) => r.status === "denied" && r.reason === "asleep").length,
+    // Includes rings that later played in the wake-up medley (status rung, reason kept).
+    tried_while_asleep: rings.filter((r) => r.reason === "asleep").length,
     denied_total: rings.filter((r) => r.status === "denied").length,
     refused,
     refused_total: refusals.length,

@@ -4,9 +4,11 @@ export interface Settings {
   cooldown_seconds: number;
   hourly_limit: number;
   ring_timeout_seconds: number;
+  /** Rings that can wait for Jan's wake-up medley (0 = feature off). */
+  wake_queue_max: number;
 }
 
-export const SETTING_KEYS = ["cooldown_seconds", "hourly_limit", "ring_timeout_seconds"] as const;
+export const SETTING_KEYS = ["cooldown_seconds", "hourly_limit", "ring_timeout_seconds", "wake_queue_max"] as const;
 
 export async function getSettings(env: Env): Promise<Settings> {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings").all<{ key: string; value: string }>();
@@ -15,6 +17,7 @@ export async function getSettings(env: Env): Promise<Settings> {
     cooldown_seconds: Number(m.cooldown_seconds ?? 10),
     hourly_limit: Number(m.hourly_limit ?? 12),
     ring_timeout_seconds: Number(m.ring_timeout_seconds ?? 45),
+    wake_queue_max: Number(m.wake_queue_max ?? 10),
   };
 }
 
@@ -30,6 +33,7 @@ export function audit(env: Env, actorId: string | null, action: string, detail: 
 export interface DeviceState {
   sleep: boolean | null;
   home: boolean | null;
+  muted: boolean | null;
   online: boolean | null;
   last_ring: { at: string; pattern: string } | null;
   updated_at: number | null;
@@ -41,9 +45,10 @@ export const STATE_STALE_MS = 30 * 60 * 1000;
 
 export async function getDeviceState(env: Env): Promise<DeviceState> {
   const [r, last] = await Promise.all([
-    env.DB.prepare("SELECT sleep, home, online, updated_at FROM device_state WHERE id = 1").first<{
+    env.DB.prepare("SELECT sleep, home, muted, online, updated_at FROM device_state WHERE id = 1").first<{
       sleep: number | null;
       home: number | null;
+      muted: number | null;
       online: number | null;
       updated_at: number | null;
     }>(),
@@ -57,6 +62,7 @@ export async function getDeviceState(env: Env): Promise<DeviceState> {
   return {
     sleep: r?.sleep == null ? null : r.sleep === 1,
     home: r?.home == null ? null : r.home === 1,
+    muted: r?.muted == null ? null : r.muted === 1,
     online: r?.online == null ? null : r.online === 1,
     last_ring: last ? { at: new Date(last.resolved_at).toISOString(), pattern: last.pattern } : null,
     updated_at: r?.updated_at ?? null,
