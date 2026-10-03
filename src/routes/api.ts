@@ -6,6 +6,13 @@ import { ringStats } from "../lib/stats";
 
 export const api = new Hono<AppEnv>();
 
+/** Page size for list endpoints: a whole number in 1..200, 50 when missing or invalid. */
+export function clampLimit(raw: string | undefined, fallback = 50, max = 200): number {
+  const n = Number(raw);
+  if (raw === undefined || raw === "" || !Number.isFinite(n)) return fallback;
+  return Math.max(1, Math.min(Math.trunc(n), max));
+}
+
 api.get("/me", async (c) => {
   await sweep(c.env);
   const user = c.get("user");
@@ -47,7 +54,7 @@ api.get("/rings/:id", async (c) => {
 /** Ring history. Friends see their own reign of terror; Jan sees everyone's. */
 api.get("/rings", async (c) => {
   const user = c.get("user");
-  const limit = Math.min(Number(c.req.query("limit") ?? 50) || 50, 200);
+  const limit = clampLimit(c.req.query("limit"));
   const q =
     user.role === "admin"
       ? c.env.DB.prepare(

@@ -137,6 +137,30 @@ describe("ringing", () => {
   });
 });
 
+describe("ring history", () => {
+  it("clamps the limit to 1..200, whatever the query says", async () => {
+    const { id, cookie } = await makeUser("f-history");
+    const now = Date.now();
+    await env.DB.batch(
+      Array.from({ length: 250 }, (_, i) =>
+        env.DB.prepare("INSERT INTO rings (id, user_id, pattern, status, requested_at) VALUES (?, ?, 'tinkle', 'rung', ?)").bind(
+          crypto.randomUUID(),
+          id,
+          now - i * 1000,
+        ),
+      ),
+    );
+    const count = async (q: string) => ((await (await call(cookie, "GET", `/api/rings${q}`)).json()) as any).rings.length;
+    expect(await count("?limit=-1")).toBe(1);
+    expect(await count("?limit=0")).toBe(1);
+    expect(await count("?limit=2.9")).toBe(2);
+    expect(await count("?limit=1e9")).toBe(200);
+    expect(await count("?limit=abc")).toBe(50);
+    expect(await count("")).toBe(50);
+    expect(await count("?limit=10")).toBe(10);
+  });
+});
+
 describe("HA ingest", () => {
   it("stores pushed state", async () => {
     const res = await haPush({ type: "state", sleep: true, online: true });
