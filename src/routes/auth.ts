@@ -87,14 +87,21 @@ auth.post("/register/verify", async (c) => {
 
   const { credential } = verification.registrationInfo;
   const now = Date.now();
-  const used = await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL").bind(now, ch.invite_hash),
+  // Claim the invite on its own first. Only the request whose UPDATE wins gets to
+  // store a credential; in a single batch the INSERT would run even if the claim
+  // matched no row, letting two racing verifies both register.
+  const claim = await c.env.DB.prepare(
+    "UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING user_id",
+  )
+    .bind(now, ch.invite_hash, now)
+    .first<{ user_id: string }>();
+  if (claim?.user_id !== user.id) return c.json({ error: "bad_invite", message: "This invite link was just used." }, 400);
+  await c.env.DB.batch([
     c.env.DB.prepare(
       "INSERT INTO credentials (id, user_id, public_key, counter, transports, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     ).bind(credential.id, user.id, credential.publicKey, credential.counter, JSON.stringify(credential.transports ?? []), now),
     audit(c.env, user.id, "passkey.register", { credential: credential.id }),
   ]);
-  if (used[0].meta.changes !== 1) return c.json({ error: "bad_invite", message: "This invite link was just used." }, 400);
 
   await createSession(c, user.id);
   return c.json({ ok: true, user });

@@ -114,6 +114,25 @@ describe("passkeys", () => {
     expect((await post("/auth/login/verify", { flow_id: lo.flow_id, response: await authr.get(lo.options) })).status).toBe(400);
   });
 
+  it("lets one invite register only one passkey, even when two verifies race", async () => {
+    const invite = await inviteFor("pk-race");
+    const [a, b] = [await softAuthenticator(), await softAuthenticator()];
+    const optsA: any = await (await post("/auth/register/options", { invite })).json();
+    const optsB: any = await (await post("/auth/register/options", { invite })).json();
+    const [ra, rb] = await Promise.all([
+      post("/auth/register/verify", { flow_id: optsA.flow_id, response: await a.create(optsA.options) }),
+      post("/auth/register/verify", { flow_id: optsB.flow_id, response: await b.create(optsB.options) }),
+    ]);
+    expect([ra.status, rb.status].sort()).toEqual([200, 400]);
+    const user = await env.DB.prepare("SELECT id FROM users WHERE name = 'pk-race'").first<{ id: string }>();
+    const creds = await env.DB.prepare("SELECT COUNT(*) AS n FROM credentials WHERE user_id = ?").bind(user!.id).first<{ n: number }>();
+    expect(creds!.n).toBe(1);
+    // The loser's passkey must not be able to log in.
+    const loser = ra.status === 400 ? a : b;
+    const lo: any = await (await post("/auth/login/options")).json();
+    expect((await post("/auth/login/verify", { flow_id: lo.flow_id, response: await loser.get(lo.options) })).status).toBe(400);
+  });
+
   it("rejects a passkey ceremony from another origin", async () => {
     const invite = await inviteFor("pk-phished");
     const evil = await softAuthenticator("https://moomoo-login.example");
