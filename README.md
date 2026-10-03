@@ -109,7 +109,7 @@ Pushes to `main` deploy automatically via [`.github/workflows/deploy.yml`](.gith
 
 Migrations run before the new code goes live, so each one has to work with the code that's still deployed (add columns before using them, stop using them before dropping them).
 
-The workflow needs a `CLOUDFLARE_API_TOKEN` secret and a `CLOUDFLARE_ACCOUNT_ID` variable. Runtime secrets (`HA_WEBHOOK_URL`, `HA_INGEST_SECRET`) stay in Cloudflare and are not touched by deploys.
+The workflow needs a `CLOUDFLARE_API_TOKEN` secret and a `CLOUDFLARE_ACCOUNT_ID` variable. Actions are pinned to commit SHAs, and [Dependabot](.github/dependabot.yml) proposes updates weekly. Checkouts don't persist the GitHub token. Runtime secrets (`HA_WEBHOOK_URL`, `HA_INGEST_SECRET`) stay in Cloudflare and are not touched by deploys.
 
 ## Development
 
