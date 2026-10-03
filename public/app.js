@@ -14,7 +14,7 @@ function h(tag, attrs = {}, ...children) {
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
   return el;
 }
 
@@ -469,7 +469,6 @@ function statsCard(s) {
   const mine = me.user.role !== "admin";
   const trend = s.this_week - s.last_week;
   const label = (p) => me.patterns.find((x) => x.id === p)?.label ?? p;
-  const max = Math.max(1, ...Object.values(s.by_pattern));
   const hour = (n) => `${String(n).padStart(2, "0")}:00`;
   const refusedBits = Object.entries(s.refused)
     .sort((a, b) => b[1] - a[1])
@@ -497,21 +496,45 @@ function statsCard(s) {
       tile(mine ? "Tried while Jan slept" : "Tries while Jan slept", String(s.tried_while_asleep), s.denied_total ? `${s.denied_total} denied by HA in total` : null),
       tile("Blocked by the site", String(s.refused_total), refusedBits || null),
     ),
-    h("h3", { class: "bars-title" }, "Rings per profile"),
+    barList("Rings per profile", Object.entries(s.by_pattern).map(([p, n]) => [`${PATTERN_ICON[p] ?? ""} ${label(p)}`, n, plural(n, "ring")])),
+    reactionStats(s.reactions, mine),
+  );
+}
+
+/** Horizontal bars for a few counts: [label, value, hover text]. */
+function barList(title, rows) {
+  const max = Math.max(1, ...rows.map(([, n]) => n));
+  return [
+    h("h3", { class: "bars-title" }, title),
     h(
       "ul",
-      { class: "bars", "aria-label": "Rings per profile" },
-      ...Object.entries(s.by_pattern).map(([p, n]) =>
+      { class: "bars", "aria-label": title },
+      ...rows.map(([text, n, hover]) =>
         h(
           "li",
-          { title: `${label(p)}: ${plural(n, "ring")}`, tabindex: 0 },
-          h("span", { class: "bar-label" }, `${PATTERN_ICON[p] ?? ""} ${label(p)}`),
+          { title: `${text}: ${hover}`, tabindex: 0 },
+          h("span", { class: "bar-label" }, text),
           h("span", { class: "bar-track" }, barFill((n / max) * 100)),
           h("span", { class: "bar-value" }, String(n)),
         ),
       ),
     ),
-  );
+  ];
+}
+
+function reactionStats(r, mine) {
+  if (!r?.reactable) return null;
+  const pct = Math.round((r.total / r.reactable) * 100);
+  const human = (ms) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 3600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3600_000).toFixed(1)} h`);
+  return [
+    h(
+      "div",
+      { class: "tiles tiles-gap" },
+      tile(mine ? "Jan reacted to" : "Reacted to", `${pct}%`, `${r.total} of ${mine ? "your " : ""}${plural(r.reactable, "ring")}`),
+      tile("Favourite reaction", r.favourite ? REACTIONS[r.favourite] : "–", r.median_reaction_ms == null ? null : `typically ${human(r.median_reaction_ms)} after the ring`),
+    ),
+    r.total > 0 && barList(mine ? "Jan's reactions" : "Reactions", Object.entries(r.by_reaction).map(([k, n]) => [REACTIONS[k] ?? k, n, plural(n, "time")])),
+  ];
 }
 
 function reliabilityCard(r) {

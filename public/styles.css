@@ -208,3 +208,4 @@ footer p { margin: 0 0 4px; }
 .react:hover, .react:focus-visible { filter: none; opacity: 1; }
 .react.picked { filter: none; opacity: 1; border-color: var(--meadow); background: color-mix(in srgb, var(--meadow) 15%, var(--snow)); }
 .reacted { flex-basis: 100%; font-size: 0.9rem; }
+.tiles-gap { margin-top: 16px; }

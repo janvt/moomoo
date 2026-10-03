@@ -1,4 +1,4 @@
-import { PATTERNS, type Env } from "../env";
+import { PATTERNS, REACTIONS, type Env } from "../env";
 import { getDeviceState } from "./db";
 
 const TZ = "Europe/Zurich";
@@ -19,6 +19,9 @@ interface RingFact {
   reason: string | null;
   requested_at: number;
   resolved_at: number | null;
+  reaction?: string | null;
+  reacted_at?: number | null;
+  role?: string;
 }
 
 export interface RingStats {
@@ -36,13 +39,24 @@ export interface RingStats {
   refused: Record<string, number>;
   refused_total: number;
   first_ring_at: number | null;
+  reactions: ReactionStats;
+}
+
+export interface ReactionStats {
+  total: number;
+  by_reaction: Record<string, number>;
+  favourite: string | null;
+  /** Friends' rings that rang: only those can get a reaction. */
+  reactable: number;
+  median_reaction_ms: number | null;
 }
 
 /** Fun stats over rings. `userId` scopes them to one friend; null means everyone. */
 export async function ringStats(env: Env, userId: string | null, now = Date.now()): Promise<RingStats> {
   const [{ results: rings }, { results: refusals }] = await Promise.all([
     env.DB.prepare(
-      "SELECT pattern, status, reason, requested_at, resolved_at FROM rings WHERE ?1 IS NULL OR user_id = ?1",
+      `SELECT r.pattern, r.status, r.reason, r.requested_at, r.resolved_at, r.reaction, r.reacted_at, u.role
+       FROM rings r JOIN users u ON u.id = r.user_id WHERE ?1 IS NULL OR r.user_id = ?1`,
     )
       .bind(userId)
       .all<RingFact>(),
@@ -91,6 +105,28 @@ export async function ringStats(env: Env, userId: string | null, now = Date.now(
     refused,
     refused_total: refusals.reduce((n, r) => n + r.n, 0),
     first_ring_at: rings.length ? Math.min(...rings.map((r) => r.requested_at)) : null,
+    reactions: reactionStats(rings),
+  };
+}
+
+/** Jan's reactions to friends' rings that rang. */
+function reactionStats(rings: RingFact[]): ReactionStats {
+  const reactable = rings.filter((r) => r.status === "rung" && r.role === "friend");
+  const reacted = reactable.filter((r) => r.reaction);
+  const by_reaction: Record<string, number> = Object.fromEntries(Object.keys(REACTIONS).map((k) => [k, 0]));
+  for (const r of reacted) by_reaction[r.reaction!] = (by_reaction[r.reaction!] ?? 0) + 1;
+  const top = Object.entries(by_reaction).sort((a, b) => b[1] - a[1])[0];
+  // Time from the ring going through to Jan's (latest) reaction.
+  const times = reacted
+    .filter((r) => r.reacted_at && r.resolved_at)
+    .map((r) => Math.max(0, r.reacted_at! - r.resolved_at!))
+    .sort((a, b) => a - b);
+  return {
+    total: reacted.length,
+    by_reaction,
+    favourite: top && top[1] > 0 ? top[0] : null,
+    reactable: reactable.length,
+    median_reaction_ms: times.length ? times[Math.floor((times.length - 1) / 2)] : null,
   };
 }
 

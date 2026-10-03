@@ -5,11 +5,28 @@ import { call, haPush, makeUser } from "./helpers";
 
 const at = (iso: string) => Date.parse(iso);
 
-async function ring(userId: string, pattern: string, status: string, requested: number, opts: { resolvedAfterMs?: number; reason?: string } = {}) {
+async function ring(
+  userId: string,
+  pattern: string,
+  status: string,
+  requested: number,
+  opts: { resolvedAfterMs?: number; reason?: string; reaction?: string; reactedAfterMs?: number } = {},
+) {
+  const resolved = requested + (opts.resolvedAfterMs ?? 1500);
   await env.DB.prepare(
-    "INSERT INTO rings (id, user_id, pattern, status, reason, requested_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO rings (id, user_id, pattern, status, reason, requested_at, resolved_at, reaction, reacted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   )
-    .bind(crypto.randomUUID(), userId, pattern, status, opts.reason ?? null, requested, requested + (opts.resolvedAfterMs ?? 1500))
+    .bind(
+      crypto.randomUUID(),
+      userId,
+      pattern,
+      status,
+      opts.reason ?? null,
+      requested,
+      resolved,
+      opts.reaction ?? null,
+      opts.reaction ? resolved + (opts.reactedAfterMs ?? 60_000) : null,
+    )
     .run();
 }
 
@@ -88,6 +105,39 @@ describe("ring stats", () => {
     await ring(b.id, "loud", "rung", now - 2000);
     expect(((await (await call(a.cookie, "GET", "/api/stats")).json()) as any).total_rung).toBe(1);
     expect(((await (await call(jan.cookie, "GET", "/api/stats")).json()) as any).total_rung).toBe(2);
+  });
+});
+
+describe("reaction stats", () => {
+  it("counts Jan's reactions on friends' rings that rang", async () => {
+    const elly = await makeUser("rs-elly");
+    const jan = await makeUser("rs-jan", "admin");
+    const now = Date.now();
+    await ring(elly.id, "loud", "rung", now - 50_000, { reaction: "fire", reactedAfterMs: 30_000 });
+    await ring(elly.id, "obnoxious", "rung", now - 40_000, { reaction: "fire", reactedAfterMs: 90_000 });
+    await ring(elly.id, "tinkle", "rung", now - 30_000, { reaction: "heart", reactedAfterMs: 600_000 });
+    await ring(elly.id, "quiet", "rung", now - 20_000);
+    // Neither of these can get a reaction, so they don't count towards the rate.
+    await ring(elly.id, "quiet", "denied", now - 10_000, { reason: "asleep" });
+    await ring(jan.id, "loud", "rung", now - 5_000);
+
+    const mine = await ringStats(env, elly.id);
+    expect(mine.reactions).toMatchObject({
+      total: 3,
+      reactable: 4,
+      favourite: "fire",
+      by_reaction: { heart: 1, fire: 2, joy: 0, eggplant: 0 },
+      median_reaction_ms: 90_000,
+    });
+    const everyone = await ringStats(env, null);
+    expect(everyone.reactions.reactable).toBe(4);
+  });
+
+  it("is empty before any reaction", async () => {
+    const elly = await makeUser("rs-elly2");
+    await ring(elly.id, "loud", "rung", Date.now());
+    const s = await ringStats(env, elly.id);
+    expect(s.reactions).toMatchObject({ total: 0, reactable: 1, favourite: null, median_reaction_ms: null });
   });
 });
 
