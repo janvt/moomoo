@@ -9,9 +9,9 @@
 //
 // Users, passkeys, settings and the rest of the audit log are kept.
 
-import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
+import { wrangler } from "./wrangler.mjs";
 
 const { values } = parseArgs({
   options: { remote: { type: "boolean", default: false }, "with-refusals": { type: "boolean", default: false } },
@@ -19,8 +19,7 @@ const { values } = parseArgs({
 const where = values.remote ? "--remote" : "--local";
 const target = values.remote ? "PRODUCTION (moomoo.ing)" : "local dev database";
 
-const d1 = (sql) =>
-  JSON.parse(execFileSync("npx", ["wrangler", "d1", "execute", "moomoo", where, "--json", "--command", sql], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }));
+const d1 = (sql) => JSON.parse(wrangler(["d1", "execute", "moomoo", where, "--json", "--command", sql]));
 
 const [{ results: [counts] }] = d1(
   "SELECT (SELECT COUNT(*) FROM rings) AS rings, (SELECT COUNT(*) FROM rings WHERE reaction IS NOT NULL) AS reactions, (SELECT COUNT(*) FROM audit_log WHERE action = 'ring.refused') AS refusals",
@@ -30,12 +29,12 @@ console.log(`\nTarget: ${target}`);
 console.log(`This deletes ${counts.rings} rings (${counts.reactions} with reactions).`);
 console.log(
   values["with-refusals"]
-    ? `It also deletes ${counts.refusals} "blocked by the site" entries from the audit log.`
-    : `${counts.refusals} "blocked by the site" entries stay (add --with-refusals to delete them too).`,
+    ? `It also deletes ${counts.refusals} "blocked by the barn door" entries from the audit log.`
+    : `${counts.refusals} "blocked by the barn door" entries stay (add --with-refusals to delete them too).`,
 );
 
 if (values.remote) {
-  const info = JSON.parse(execFileSync("npx", ["wrangler", "d1", "time-travel", "info", "moomoo", "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }));
+  const info = JSON.parse(wrangler(["d1", "time-travel", "info", "moomoo", "--json"]));
   console.log(`\nUndo point (D1 Time Travel bookmark): ${info.bookmark}`);
   console.log(`To undo:  npx wrangler d1 time-travel restore moomoo --bookmark=${info.bookmark}`);
   console.log("(Restoring rolls back the WHOLE database to this moment, not just the rings.)");

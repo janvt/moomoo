@@ -9,9 +9,9 @@
 //
 // Re-running for an existing name just issues a new invite (e.g. for another device).
 
-import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
+import { wrangler } from "./wrangler.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -41,9 +41,7 @@ INSERT INTO invites (token_hash, user_id, expires_at, created_at)
 INSERT INTO audit_log (actor_id, action, detail, created_at) VALUES (NULL, 'invite.bootstrap', ${sql(JSON.stringify({ name: values.name }))}, ${now});
 `;
 
-execFileSync("npx", ["wrangler", "d1", "execute", "moomoo", values.remote ? "--remote" : "--local", "--command", statements], {
-  stdio: ["ignore", "ignore", "inherit"],
-});
+wrangler(["d1", "execute", "moomoo", values.remote ? "--remote" : "--local", "--command", statements]);
 
 const origin = values.origin ?? (values.remote ? "https://moomoo.ing" : "http://localhost:8787");
 console.log(`\nInvite for ${values.name} (valid ${values.role === "admin" ? "24 hours" : "7 days"}, single use):\n\n  ${origin}/#/invite/${token}\n`);
