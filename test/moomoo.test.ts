@@ -22,7 +22,7 @@ beforeEach(async () => {
   // Each test starts with a quiet barn.
   await env.DB.batch([
     env.DB.prepare("DELETE FROM rings"),
-    env.DB.prepare("UPDATE device_state SET sleep = NULL, online = NULL, updated_at = NULL"),
+    env.DB.prepare("UPDATE device_state SET sleep = NULL, home = NULL, online = NULL, updated_at = NULL"),
   ]);
 });
 afterEach(() => vi.restoreAllMocks());
@@ -162,6 +162,17 @@ describe("ring history", () => {
 });
 
 describe("HA ingest", () => {
+  it("stores whether Jan is home, keeping the last value when HA doesn't know", async () => {
+    const { cookie } = await makeUser("f-home");
+    await haPush({ type: "state", sleep: false, online: true, home: true });
+    expect(((await (await call(cookie, "GET", "/api/me")).json()) as any).state.home).toBe(true);
+    await haPush({ type: "state", sleep: false, online: true, home: false });
+    expect(((await (await call(cookie, "GET", "/api/me")).json()) as any).state.home).toBe(false);
+    await haPush({ type: "state", sleep: true, online: true, home: null });
+    const me: any = await (await call(cookie, "GET", "/api/me")).json();
+    expect(me.state).toMatchObject({ home: false, sleep: true });
+  });
+
   it("stores pushed state", async () => {
     const res = await haPush({ type: "state", sleep: true, online: true });
     expect(res.status).toBe(200);

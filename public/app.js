@@ -193,9 +193,11 @@ async function bellView() {
     const s = me.state;
     const online = s.stale || s.online == null ? ["unknown", "Bell status unknown"] : s.online ? ["ok", "Bell online"] : ["bad", "Bell offline"];
     const sleep = s.stale || s.sleep == null ? null : s.sleep ? ["sleep", "Jan is asleep 🌙"] : ["ok", "Jan is awake"];
+    const home = s.stale || s.home == null ? null : s.home ? ["ok", "Jan is home 🏠"] : ["unknown", "Jan is out"];
     status.replaceChildren(
       ...[
       h("span", { class: `pill pill-${online[0]}` }, online[1]),
+      home && h("span", { class: `pill pill-${home[0]}` }, home[1]),
       sleep && h("span", { class: `pill pill-${sleep[0]}` }, sleep[1]),
       h("span", { class: "pill" }, s.last_ring ? `Last rung ${ago(s.last_ring.at)} (${s.last_ring.pattern})` : "Never rung"),
       s.sleep && !s.stale && h("p", { class: "muted small" }, "The barn will probably say no right now. You can still try."),

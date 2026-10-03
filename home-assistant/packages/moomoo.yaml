@@ -157,7 +157,8 @@ automation:
                 message: ""
           # Tell Jan, with one button per reaction. Tapping one fires
           # mobile_app_notification_action, handled by "MooMoo: reaction" below.
-          - if: "{{ body.get('notify', false) is sameas true }}"
+          # Only when Jan is home (his iPhone, not the iPad that never leaves).
+          - if: "{{ body.get('notify', false) is sameas true and is_state('device_tracker.iphone', 'home') }}"
             then:
               - action: "{{ notify_action }}"
                 continue_on_error: true
@@ -203,12 +204,20 @@ automation:
 
   - id: moomoo_push_state
     alias: "MooMoo: push state to moomoo.ing"
-    description: Keeps the website's "online / asleep" up to date.
+    description: Keeps the website's "online / asleep / home" up to date.
     mode: queued
     max: 3
     triggers:
       - trigger: state
         entity_id: input_boolean.awake
+      # Home/away only; moves between other zones don't matter. Jan's iPhone, not
+      # person.jan: the person also follows the iPad, which never leaves home.
+      - trigger: state
+        entity_id: device_tracker.iphone
+        to: home
+      - trigger: state
+        entity_id: device_tracker.iphone
+        from: home
       # Online/offline only; ignore the hall sensor flipping on/off while it swings.
       - trigger: state
         entity_id: binary_sensor.living_room_moomoo_bell_at_centre
@@ -230,4 +239,7 @@ automation:
             type: state
             # Jan's helper is inverted: awake off means asleep.
             sleep: "{{ is_state('input_boolean.awake', 'off') }}"
+            # Only whether Jan is home, never where he is.
+            # null when HA doesn't know yet (e.g. right after a restart): the site keeps the last value.
+            home: "{{ is_state('device_tracker.iphone', 'home') if states('device_tracker.iphone') not in ['unknown', 'unavailable'] else none }}"
             online: "{{ states('binary_sensor.living_room_moomoo_bell_at_centre') in ['on', 'off'] }}"

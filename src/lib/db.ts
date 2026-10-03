@@ -29,6 +29,7 @@ export function audit(env: Env, actorId: string | null, action: string, detail: 
 
 export interface DeviceState {
   sleep: boolean | null;
+  home: boolean | null;
   online: boolean | null;
   last_ring: { at: string; pattern: string } | null;
   updated_at: number | null;
@@ -40,8 +41,9 @@ export const STATE_STALE_MS = 30 * 60 * 1000;
 
 export async function getDeviceState(env: Env): Promise<DeviceState> {
   const [r, last] = await Promise.all([
-    env.DB.prepare("SELECT sleep, online, updated_at FROM device_state WHERE id = 1").first<{
+    env.DB.prepare("SELECT sleep, home, online, updated_at FROM device_state WHERE id = 1").first<{
       sleep: number | null;
+      home: number | null;
       online: number | null;
       updated_at: number | null;
     }>(),
@@ -54,6 +56,7 @@ export async function getDeviceState(env: Env): Promise<DeviceState> {
   const stale = !r?.updated_at || Date.now() - r.updated_at > STATE_STALE_MS;
   return {
     sleep: r?.sleep == null ? null : r.sleep === 1,
+    home: r?.home == null ? null : r.home === 1,
     online: r?.online == null ? null : r.online === 1,
     last_ring: last ? { at: new Date(last.resolved_at).toISOString(), pattern: last.pattern } : null,
     updated_at: r?.updated_at ?? null,

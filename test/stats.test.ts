@@ -17,7 +17,7 @@ beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM rings"),
     env.DB.prepare("DELETE FROM audit_log"),
-    env.DB.prepare("UPDATE device_state SET sleep = NULL, online = NULL, updated_at = NULL"),
+    env.DB.prepare("UPDATE device_state SET sleep = NULL, home = NULL, online = NULL, updated_at = NULL"),
   ]);
 });
 afterEach(() => vi.restoreAllMocks());

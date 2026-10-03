@@ -12,7 +12,7 @@ const MAX_BODY = 4096;
 
 export const ha = new Hono<AppEnv>();
 
-type StateEvent = { type: "state"; sleep?: unknown; online?: unknown };
+type StateEvent = { type: "state"; sleep?: unknown; home?: unknown; online?: unknown };
 type ReactionEvent = { type: "reaction"; ring_id?: unknown; reaction?: unknown };
 type RingResultEvent = { type: "ring_result"; ring_id?: unknown; status?: unknown; message?: unknown; reason?: unknown };
 
@@ -55,8 +55,8 @@ ha.post("/events", async (c) => {
     // Fields HA couldn't determine (null) keep their previous value.
     const stmts = [
       c.env.DB.prepare(
-        "UPDATE device_state SET sleep = COALESCE(?1, sleep), online = COALESCE(?2, online), updated_at = ?3 WHERE id = 1",
-      ).bind(bool(e.sleep), bool(e.online), now),
+        "UPDATE device_state SET sleep = COALESCE(?1, sleep), online = COALESCE(?2, online), home = COALESCE(?4, home), updated_at = ?3 WHERE id = 1",
+      ).bind(bool(e.sleep), bool(e.online), now, bool(e.home)),
     ];
     // HA was quiet long enough to count as down: record the outage for the stats.
     if (prev?.updated_at && now - prev.updated_at > STATE_STALE_MS) {
