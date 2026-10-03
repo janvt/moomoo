@@ -6,6 +6,7 @@ import { admin } from "./routes/admin";
 import { api } from "./routes/api";
 import { auth } from "./routes/auth";
 import { ha } from "./routes/ha";
+import { push } from "./routes/push";
 
 const app = new Hono<AppEnv>();
 
@@ -33,6 +34,7 @@ app.use("/api/admin/*", requireUser, requireAdmin);
 app.route("/api/admin", admin);
 
 app.use("/api/*", requireUser);
+app.route("/api/push", push);
 app.route("/api", api);
 
 app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));

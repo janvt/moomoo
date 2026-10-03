@@ -50,6 +50,14 @@ Inputs beyond the `rings` table:
 - HA sends a `reason` code with each denial (`asleep`, `offline`, `swinging`, `misconfigured`, `unknown_pattern`), stored in `rings.reason`.
 - When an HA push arrives after more than 30 minutes of silence, the gap is logged as `ha.back`.
 
+### Push notifications to the friend
+
+When Jan reacts, from the site or from his HA notification, the friend gets a Web Push notification on her phone: "Jan reacted 🔥 to your obnoxious ring". Clearing a reaction sends nothing.
+
+- **Turning it on:** she uses the Notifications card on her bell page. On iPhone, web push only works for sites added to the Home Screen (iOS 16.4+): Share → Add to Home Screen, open MooMoo from there, then "Turn on notifications". "Send a test" checks the whole chain.
+- **Sending:** the Worker sends pushes itself ([`src/lib/webpush.ts`](src/lib/webpush.ts): RFC 8291 encryption and RFC 8292 VAPID on WebCrypto, no dependencies). It only sends to the real push services (Apple, Google, Mozilla, Microsoft). Subscriptions a push service reports as gone are deleted, and so are a user's subscriptions when they're locked out.
+- **Setup:** `npm run vapid`, then `npx wrangler secret put VAPID_PRIVATE_JWK` with the printed JSON. Without it, push is off and the card says so. Rotating the key invalidates every subscription, so devices have to turn notifications on again.
+
 ## Setup
 
 Requires Node 22 or newer (pinned via Volta).

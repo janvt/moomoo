@@ -340,6 +340,7 @@ async function bellView() {
     result,
     statsSlot,
     h("section", { class: "card" }, h("h2", {}, "Reign of terror"), history),
+    !isAdmin && pushCard(),
   );
   renderStatus();
   renderButtons();
@@ -362,6 +363,89 @@ async function bellView() {
     refresh().catch(() => {});
     api("GET", "/rings?limit=10").then((r) => renderHistory(r.rings), () => {});
   }
+}
+
+// ---------- notifications (Web Push) ----------
+const b64urlToBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+
+function pushCard() {
+  const body = h("div", { class: "stack" });
+  const card = h("section", { class: "card" }, h("h2", {}, "Notifications"), body);
+  const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  const pitch = "Get a notification when Jan reacts to one of your rings.";
+
+  async function subscription() {
+    const reg = await navigator.serviceWorker.register("/sw.js");
+    return { reg, sub: await reg.pushManager.getSubscription() };
+  }
+
+  async function render() {
+    // iPhone only allows web push for sites added to the Home Screen (iOS 16.4+).
+    if (isIOS && !standalone) {
+      return body.replaceChildren(
+        h("p", {}, pitch),
+        h("p", { class: "muted small" }, "On iPhone: tap Share, then “Add to Home Screen”, and open MooMoo from there. The switch shows up in that version."),
+      );
+    }
+    if (!supported) return body.replaceChildren(h("p", { class: "muted small" }, "This browser can't do notifications."));
+    const key = await api("GET", "/push/key");
+    if (!key.enabled) return body.replaceChildren(h("p", { class: "muted small" }, "Notifications aren't set up on the server yet."));
+    if (Notification.permission === "denied") {
+      return body.replaceChildren(h("p", { class: "muted small" }, "Notifications are blocked for MooMoo. Allow them in your phone's Settings → Notifications → MooMoo."));
+    }
+    const { sub } = await subscription();
+    // Re-register an existing subscription in case the server dropped it.
+    if (sub) api("POST", "/push/subscribe", sub.toJSON()).catch(() => {});
+    body.replaceChildren(
+      h("p", {}, sub ? "On. You'll get a notification when Jan reacts to one of your rings." : pitch),
+      h(
+        "div",
+        { class: "row" },
+        sub ? h("button", { class: "btn btn-ghost", onclick: () => turnOff(sub) }, "Turn off") : h("button", { class: "btn", onclick: () => turnOn(key.publicKey) }, "Turn on notifications"),
+        sub && h("button", { class: "link", onclick: test }, "Send a test"),
+      ),
+    );
+  }
+
+  async function turnOn(publicKey) {
+    try {
+      // Must be called straight from the tap, or iOS refuses to ask.
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") return render();
+      const { reg } = await subscription();
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(publicKey) });
+      await api("POST", "/push/subscribe", sub.toJSON());
+      toast("Notifications on. Moo!", "ok");
+    } catch (e) {
+      toast(`Couldn't turn on notifications: ${e.message}`, "bad");
+    }
+    render();
+  }
+
+  async function turnOff(sub) {
+    try {
+      await api("POST", "/push/unsubscribe", { endpoint: sub.endpoint });
+      await sub.unsubscribe();
+      toast("Notifications off.", "ok");
+    } catch (e) {
+      toast(e.message, "bad");
+    }
+    render();
+  }
+
+  async function test() {
+    try {
+      const r = await api("POST", "/push/test");
+      toast(r.sent ? "Test sent. It should arrive in a moment." : "Nothing was sent. Try turning notifications off and on again.", r.sent ? "ok" : "bad");
+    } catch (e) {
+      toast(e.message, "bad");
+    }
+  }
+
+  render().catch((e) => body.replaceChildren(h("p", { class: "muted small" }, `Notifications unavailable: ${e.message}`)));
+  return card;
 }
 
 // ---------- stats ----------
@@ -480,7 +564,7 @@ async function adminView() {
             h(
               "span",
               { class: "muted small" },
-              [u.role, u.is_me && "you", plural(u.sessions, "session"), u.open_invites && plural(u.open_invites, "open invite")].filter(Boolean).join(" · "),
+              [u.role, u.is_me && "you", plural(u.sessions, "session"), u.open_invites && plural(u.open_invites, "open invite"), u.push_devices && `🔔 ${plural(u.push_devices, "device")}`].filter(Boolean).join(" · "),
             ),
           ),
           u.passkeys.length

@@ -3,6 +3,7 @@ import { getCookie } from "hono/cookie";
 import { isReaction, type AppEnv } from "../env";
 import { randomToken, sha256Hex } from "../lib/crypto";
 import { SETTING_KEYS, audit, getSettings } from "../lib/db";
+import { notifyReaction } from "../lib/push";
 import { setReaction } from "../lib/reactions";
 import { SESSION_COOKIE } from "../lib/session";
 import { reliabilityStats } from "../lib/stats";
@@ -19,11 +20,12 @@ admin.get("/overview", async (c) => {
     c.env.DB.prepare(
       `SELECT u.id, u.name, u.role,
          (SELECT COUNT(*) FROM sessions WHERE user_id = u.id AND expires_at > ?1) AS sessions,
-         (SELECT COUNT(*) FROM invites WHERE user_id = u.id AND used_at IS NULL AND expires_at > ?1) AS open_invites
+         (SELECT COUNT(*) FROM invites WHERE user_id = u.id AND used_at IS NULL AND expires_at > ?1) AS open_invites,
+         (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = u.id) AS push_devices
        FROM users u ORDER BY u.created_at`,
     )
       .bind(now)
-      .all<{ id: string; name: string; role: string; sessions: number; open_invites: number }>(),
+      .all<{ id: string; name: string; role: string; sessions: number; open_invites: number; push_devices: number }>(),
     c.env.DB.prepare("SELECT id, user_id, created_at, last_used_at FROM credentials ORDER BY created_at").all<{
       id: string;
       user_id: string;
@@ -94,6 +96,7 @@ admin.post("/users/:id/lockout", async (c) => {
     c.env.DB.prepare("DELETE FROM credentials WHERE user_id = ?").bind(user.id),
     c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
     cancelInvites(c, user.id),
+    c.env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(user.id),
     audit(c.env, c.get("user").id, "user.lockout", { user_id: user.id }),
   ]);
   return c.json({ ok: true, passkeys: creds.meta.changes, sessions: sessions.meta.changes, invites: invites.meta.changes });
@@ -123,6 +126,7 @@ admin.put("/rings/:id/reaction", async (c) => {
   if (reaction !== null && !isReaction(reaction)) return c.json({ error: "bad_reaction", message: "Unknown reaction." }, 400);
   const out = await setReaction(c.env, c.req.param("id"), reaction, c.get("user").id);
   if (!out.ok) return c.json({ error: out.error, message: out.message }, out.status);
+  if (reaction) c.executionCtx.waitUntil(notifyReaction(c.env, c.req.param("id"), reaction));
   return c.json({ ok: true, reaction });
 });
 

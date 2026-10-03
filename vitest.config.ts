@@ -14,6 +14,9 @@ export default defineConfig({
           HA_INGEST_SECRET: "test-secret",
           HA_RING_SECRET: "test-ring-secret",
           AUTH_COOKIE_SECRET: "test-cookie-secret",
+          // Throwaway key for tests only (generated with `npm run vapid`).
+          VAPID_PRIVATE_JWK: '{"kty":"EC","crv":"P-256","x":"6pzGTFNOM6fgU-HeQ5VHY88k3Sd_RJaChVaFcIReXQo","y":"dY7Y3-fK4rJ5rNesd1nHAGkpg5GfCwQD3i_Fh5s_ovk","d":"tVit_p33qKMqsxc_dKPVf94vW0ox-c8ygQ03KU1r1gg"}',
+          VAPID_SUBJECT: "https://moomoo.test",
         },
       },
     })),

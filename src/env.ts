@@ -9,6 +9,9 @@ export interface Env {
   HA_RING_SECRET: string;
   AUTH_COOKIE_SECRET: string;
   AUTH_LIMITER: RateLimit;
+  /** Web Push: VAPID private key as a P-256 JWK (secret) and a mailto:/https: contact (var). */
+  VAPID_PRIVATE_JWK: string;
+  VAPID_SUBJECT: string;
 }
 
 export type Role = "friend" | "admin";

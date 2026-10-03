@@ -40,13 +40,16 @@
 	"vars": {
 		"RP_ID": "moomoo.ing",
 		"RP_NAME": "MooMoo",
-		"ORIGIN": "https://moomoo.ing"
+		"ORIGIN": "https://moomoo.ing",
+		// Contact the push services (Apple, Google, Mozilla) can reach about our pushes.
+		"VAPID_SUBJECT": "https://moomoo.ing"
 	},
 	// Secrets (set with `npx wrangler secret put <NAME>`):
 	//   HA_WEBHOOK_URL    full Nabu Casa cloudhook URL of the "MooMoo: remote ring" automation
 	//   HA_INGEST_SECRET  shared secret HA uses to sign pushes to /api/ha/events
 	//   HA_RING_SECRET    shared secret the Worker uses to sign its webhook calls to HA
 	//   AUTH_COOKIE_SECRET  signs the short-lived login challenge cookie
+	//   VAPID_PRIVATE_JWK   Web Push signing key (generate with `npm run vapid`)
 
 	"observability": {
       "logs": {

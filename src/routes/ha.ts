@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { isReaction, type AppEnv } from "../env";
 import { haSignature, sha256Hex, timingSafeEqual } from "../lib/crypto";
 import { STATE_STALE_MS, audit } from "../lib/db";
+import { notifyReaction } from "../lib/push";
 import { setReaction } from "../lib/reactions";
 import { resolveRing } from "../lib/rings";
 
@@ -83,6 +84,7 @@ ha.post("/events", async (c) => {
     if (typeof e.ring_id !== "string" || !isReaction(e.reaction)) return c.json({ error: "bad_event" }, 400);
     const admin = await c.env.DB.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1").first<{ id: string }>();
     const out = await setReaction(c.env, e.ring_id, e.reaction, admin?.id ?? null);
+    if (out.ok) c.executionCtx.waitUntil(notifyReaction(c.env, e.ring_id, e.reaction));
     return out.ok ? c.json({ ok: true }) : c.json({ error: out.error }, out.status);
   }
 
