@@ -49,6 +49,25 @@ function toast(text, kind = "info") {
 
 // ---------- shell ----------
 let me = null;
+// Home Screen apps on iOS resume instead of reloading, so they'd run old code
+// forever. /api/me carries the deployed version; when it changes, reload.
+let loadedVersion = null;
+const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+
+function reloadIfNewVersion(m) {
+  if (!m?.version) return;
+  if (loadedVersion === null) return void (loadedVersion = m.version);
+  if (m.version === loadedVersion || m.pending_ring) return;
+  // While a deploy rolls out, old and new versions can answer alternately:
+  // reload at most once a minute so that can't turn into a reload loop.
+  let last = 0;
+  try {
+    last = Number(sessionStorage.getItem("moomoo-reloaded-at")) || 0;
+    if (Date.now() - last < 60_000) return;
+    sessionStorage.setItem("moomoo-reloaded-at", String(Date.now()));
+  } catch {}
+  location.reload();
+}
 let timers = [];
 // Called when the tab becomes visible again; set by the current view.
 let onVisible = null;
@@ -83,7 +102,13 @@ function shell(...content) {
       nav,
     ),
     h("main", {}, ...content),
-    h("footer", {}, me && haStatus()),
+    h(
+      "footer",
+      {},
+      me && haStatus(),
+      // Installed apps have no reload button or pull-to-refresh.
+      standalone && h("p", {}, h("button", { class: "link", onclick: () => location.reload() }, "↻ Reload")),
+    ),
   );
 }
 
@@ -272,6 +297,7 @@ async function bellView() {
 
   async function refresh() {
     me = await api("GET", "/me");
+    reloadIfNewVersion(me);
     cooldown = me.cooldown_seconds;
     pending = me.pending_ring;
     renderStatus();
@@ -375,7 +401,6 @@ function pushCard() {
   const card = h("section", { class: "card" }, h("h2", {}, "Notifications"), body);
   const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
-  const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
   const pitch = "Get a notification when Jan reacts to one of your rings.";
 
   async function subscription() {
@@ -748,6 +773,7 @@ async function route() {
   if (invite) return inviteView(invite[1]);
   try {
     me = await api("GET", "/me");
+    reloadIfNewVersion(me);
   } catch (e) {
     me = null;
     if (e.status === 401) return loginView();

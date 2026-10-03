@@ -28,6 +28,13 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("auth", () => {
+  it("tells the page which version is deployed, so installed apps can reload", async () => {
+    const { cookie } = await makeUser("f-version");
+    const me: any = await (await call(cookie, "GET", "/api/me")).json();
+    expect(typeof me.version).toBe("string");
+    expect(me.version.length).toBeGreaterThan(0);
+  });
+
   it("rejects unauthenticated and cross-origin requests", async () => {
     const anon = await call("", "GET", "/api/me");
     expect(anon.status).toBe(401);

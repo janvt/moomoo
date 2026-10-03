@@ -29,6 +29,8 @@ api.get("/me", async (c) => {
     ha: await getHaStatus(c.env, state),
     cooldown_seconds: cooldown,
     pending_ring: pending,
+    // Changes with every deploy; open pages reload when it does.
+    version: c.env.CF_VERSION_METADATA?.id ?? "dev",
   });
 });
 

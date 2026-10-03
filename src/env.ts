@@ -12,6 +12,7 @@ export interface Env {
   /** Web Push: VAPID private key as a P-256 JWK (secret) and a mailto:/https: contact (var). */
   VAPID_PRIVATE_JWK: string;
   VAPID_SUBJECT: string;
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
 }
 
 export type Role = "friend" | "admin";

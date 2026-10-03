@@ -34,6 +34,8 @@
 	],
 	// Hourly housekeeping: marks unanswered rings lost and expires sessions/challenges.
 	// The same sweep also runs on page loads, so this only matters when nobody visits.
+	// Deployed version id, so open pages notice a new deploy and reload (see /api/me).
+	"version_metadata": { "binding": "CF_VERSION_METADATA" },
 	"triggers": {
 		"crons": ["0 * * * *"]
 	},
