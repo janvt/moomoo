@@ -90,6 +90,10 @@ A 0–99 score per friend on the stats card, in [`src/lib/terror.ts`](src/lib/te
 - **Score.** `100 × (1 − e^(−points/15))`, capped at 99. One obnoxious 🍆 alone makes a 👑 Cowbell Moo-narch.
 - **Titles.** 🐄 Moo-dest Grazer, 🐮 Udder Mischief-Maker, 🤠 Cattle-ist of Chaos, 👑 Cowbell Moo-narch, 🔥 Bovine Reign of Terror, 🌋 Udderly Unhinged.
 
+### Easter eggs
+
+- **Promotion pushes.** When her Reign of Terror title changes, she gets a push: "🎉 You've been promoted to Cowbell Moo-narch 👑! Reign of Terror factor 64." or "📉 Demoted to Udder Mischief-Maker 🐮. The herd has calmed down (factor 22)." It's checked after anything that moves her score (a ring that rang, a try while Jan slept, a reaction, a medley ring) and hourly by the cron, because demotions happen quietly through decay. To avoid flapping, she's only demoted once she's 3 points below a title's threshold. Decay demotions are sent 09:00–21:00 Zurich time only, and the first evaluation is recorded without a push. The title she was last told about is `users.terror_level`; logic in [`src/lib/promotions.ts`](src/lib/promotions.ts).
+
 ## Setup
 
 Requires Node 22 or newer (pinned via Volta).

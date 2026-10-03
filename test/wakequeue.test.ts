@@ -101,7 +101,8 @@ describe("wake-up medley", () => {
     expect((await row(b)).status).toBe("denied");
     await haPush({ type: "medley_progress", medley_id: medleyId, index: 1 });
     expect((await row(b)).status).toBe("rung");
-    expect(pushes).toHaveLength(2);
+    // One push per played ring, plus a promotion: the ambush points lift her to Cattle-ist of Chaos.
+    expect(pushes).toHaveLength(3);
 
     // The tries still count as tries while Jan slept.
     const stats: any = await (await call(elly.cookie, "GET", "/api/stats")).json();

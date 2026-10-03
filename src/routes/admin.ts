@@ -3,6 +3,7 @@ import { getCookie } from "hono/cookie";
 import { isReaction, type AppEnv } from "../env";
 import { randomToken, sha256Hex } from "../lib/crypto";
 import { SETTING_KEYS, audit, getSettings } from "../lib/db";
+import { checkPromotion } from "../lib/promotions";
 import { notifyReaction } from "../lib/push";
 import { setReaction } from "../lib/reactions";
 import { SESSION_COOKIE } from "../lib/session";
@@ -126,7 +127,10 @@ admin.put("/rings/:id/reaction", async (c) => {
   if (reaction !== null && !isReaction(reaction)) return c.json({ error: "bad_reaction", message: "Unknown reaction." }, 400);
   const out = await setReaction(c.env, c.req.param("id"), reaction, c.get("user").id);
   if (!out.ok) return c.json({ error: out.error, message: out.message }, out.status);
-  if (reaction) c.executionCtx.waitUntil(notifyReaction(c.env, c.req.param("id"), reaction));
+  // Reaction push first, then a promotion/demotion push if her title changed.
+  c.executionCtx.waitUntil(
+    (reaction ? notifyReaction(c.env, c.req.param("id"), reaction) : Promise.resolve()).then(() => checkPromotion(c.env, out.ownerId)),
+  );
   return c.json({ ok: true, reaction });
 });
 

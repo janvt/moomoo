@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { isReaction, type AppEnv } from "../env";
 import { haSignature, sha256Hex, timingSafeEqual } from "../lib/crypto";
 import { STATE_STALE_MS, audit } from "../lib/db";
+import { checkPromotion } from "../lib/promotions";
 import { notifyReaction } from "../lib/push";
 import { setReaction } from "../lib/reactions";
 import { resolveRing } from "../lib/rings";
@@ -78,6 +79,11 @@ ha.post("/events", async (c) => {
     const message = typeof e.message === "string" && e.message ? e.message.slice(0, 280) : null;
     const reason = typeof e.reason === "string" && /^[a-z_]{1,32}$/.test(e.reason) ? e.reason : null;
     const updated = await resolveRing(c.env, e.ring_id, e.status, message, reason);
+    // A ring that rang (or a try while Jan slept) moves her Reign of Terror factor.
+    if (updated) {
+      const owner = await c.env.DB.prepare("SELECT user_id FROM rings WHERE id = ?").bind(e.ring_id).first<{ user_id: string }>();
+      if (owner) c.executionCtx.waitUntil(checkPromotion(c.env, owner.user_id));
+    }
     await audit(c.env, null, `ring.${e.status}`, { ring_id: e.ring_id, message, reason, applied: updated }).run();
     return c.json({ ok: true, applied: updated });
   }
@@ -88,7 +94,14 @@ ha.post("/events", async (c) => {
     if (typeof e.medley_id !== "string" || !Number.isInteger(e.index) || (e.index as number) < 0 || (e.index as number) > 50) {
       return c.json({ error: "bad_event" }, 400);
     }
-    return c.json({ ok: true, applied: await medleyProgress(c.env, e.medley_id, e.index as number) });
+    const applied = await medleyProgress(c.env, e.medley_id, e.index as number);
+    if (applied) {
+      const owner = await c.env.DB.prepare("SELECT user_id FROM rings WHERE medley_id = ? ORDER BY requested_at LIMIT 1 OFFSET ?")
+        .bind(e.medley_id, e.index)
+        .first<{ user_id: string }>();
+      if (owner) c.executionCtx.waitUntil(checkPromotion(c.env, owner.user_id));
+    }
+    return c.json({ ok: true, applied });
   }
 
   // Jan tapped a reaction on HA's "she rang" notification.
@@ -97,7 +110,7 @@ ha.post("/events", async (c) => {
     if (typeof e.ring_id !== "string" || !isReaction(e.reaction)) return c.json({ error: "bad_event" }, 400);
     const admin = await c.env.DB.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1").first<{ id: string }>();
     const out = await setReaction(c.env, e.ring_id, e.reaction, admin?.id ?? null);
-    if (out.ok) c.executionCtx.waitUntil(notifyReaction(c.env, e.ring_id, e.reaction));
+    if (out.ok) c.executionCtx.waitUntil(notifyReaction(c.env, e.ring_id, e.reaction).then(() => checkPromotion(c.env, out.ownerId)));
     return out.ok ? c.json({ ok: true }) : c.json({ error: out.error }, out.status);
   }
 

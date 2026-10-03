@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv, Env } from "./env";
 import { sweep } from "./lib/db";
+import { checkAllPromotions } from "./lib/promotions";
 import { maybePlayWakeQueue } from "./lib/wakequeue";
 import { requireAdmin, requireSameOrigin, requireUser } from "./lib/session";
 import { admin } from "./routes/admin";
@@ -47,6 +48,11 @@ app.onError((err, c) => {
 export default {
   fetch: app.fetch,
   async scheduled(_controller, env, ctx) {
-    ctx.waitUntil(sweep(env).then(() => maybePlayWakeQueue(env)));
+    ctx.waitUntil(
+      sweep(env)
+        .then(() => maybePlayWakeQueue(env))
+        // Demotions happen quietly through decay; catch them hourly.
+        .then(() => checkAllPromotions(env)),
+    );
   },
 } satisfies ExportedHandler<Env>;
