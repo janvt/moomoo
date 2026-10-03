@@ -7,6 +7,8 @@ export interface Env {
   HA_WEBHOOK_URL: string;
   HA_INGEST_SECRET: string;
   HA_RING_SECRET: string;
+  AUTH_COOKIE_SECRET: string;
+  AUTH_LIMITER: RateLimit;
 }
 
 export type Role = "friend" | "admin";

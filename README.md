@@ -55,6 +55,8 @@ openssl rand -hex 32                   # → HA_INGEST_SECRET (and into HA secre
 npx wrangler secret put HA_INGEST_SECRET
 openssl rand -hex 32                   # → HA_RING_SECRET, a different value (and into HA secrets.yaml)
 npx wrangler secret put HA_RING_SECRET
+openssl rand -hex 32                   # → AUTH_COOKIE_SECRET (Worker only)
+npx wrangler secret put AUTH_COOKIE_SECRET
 npx wrangler secret put HA_WEBHOOK_URL # the https://hooks.nabu.casa/... URL, see below
 npm run deploy                         # custom domain moomoo.ing is attached by wrangler
 npm run invite -- --name Jan --role admin --remote
@@ -126,7 +128,8 @@ Passkeys work on `http://localhost` in Chrome and Safari. `--local-upstream` in 
 
 - The session is an opaque random token, stored hashed, in an `__Host-` cookie that is HttpOnly, Secure and SameSite=Strict. It lasts 30 days.
 - Every cookie-authenticated mutation must carry `Origin == ORIGIN`. The API never sends CORS headers.
-- Invite tokens and WebAuthn challenges are single use. Invites and sessions are stored only as SHA-256 hashes.
+- Invite tokens and WebAuthn challenges are single use. Invites and sessions are stored only as SHA-256 hashes. An invite is claimed in its own statement before the credential is stored, so two racing registrations can't both succeed.
+- Nothing an anonymous visitor does writes to D1. The login challenge lives in a 5-minute HMAC-signed cookie (`AUTH_COOKIE_SECRET`), not a database row. It is recorded as used only after a passkey signature verifies, which also blocks replays. `/api/auth/*` is rate limited to 20 requests per minute per IP (`AUTH_LIMITER` in `wrangler.jsonc`).
 - The static assets get a strict CSP and security headers via [`public/_headers`](public/_headers). The frontend never uses `innerHTML` for data.
 - Rings, setting changes and invites are written to `audit_log`, which is visible in the Barn office.
 - The webhook URL alone can't ring the bell. The Worker signs every call (`pattern`, `ring_id`, `ts`, `sig`, see `ringSignature`) with `HA_RING_SECRET`, a separate secret from the one HA signs with. HA drops calls that are unsigned, more than 60 s old, or repeat the last accepted `ring_id`, and raises a persistent notification ("MooMoo: rejected webhook call") so a leaked URL gets noticed.

@@ -13,6 +13,7 @@ export default defineConfig({
           HA_WEBHOOK_URL: "https://ha.test/api/webhook/test",
           HA_INGEST_SECRET: "test-secret",
           HA_RING_SECRET: "test-ring-secret",
+          AUTH_COOKIE_SECRET: "test-cookie-secret",
         },
       },
     })),

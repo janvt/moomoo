@@ -127,9 +127,9 @@ function loginView(error) {
 
 async function doLogin() {
   try {
-    const { flow_id, options } = await api("POST", "/auth/login/options");
+    const { options } = await api("POST", "/auth/login/options");
     const response = await getPasskey(options);
-    await api("POST", "/auth/login/verify", { flow_id, response });
+    await api("POST", "/auth/login/verify", { response });
     location.hash = "#/";
     await route();
   } catch (e) {

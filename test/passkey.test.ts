@@ -1,6 +1,6 @@
 import { encodeCBOR } from "@levischuck/tiny-cbor";
 import { env, SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { base64url, sha256Hex } from "../src/lib/crypto";
 import { ORIGIN } from "./helpers";
 
@@ -66,13 +66,27 @@ async function softAuthenticator(origin = ORIGIN, rpId = "localhost") {
   };
 }
 
+// Each test gets its own client IP so the per-IP auth rate limit doesn't leak between tests.
+let ip = "";
+beforeEach(() => {
+  ip = `203.0.113.${Math.floor(Math.random() * 250) + 1}-${crypto.randomUUID()}`;
+});
+
 const post = (path: string, body?: unknown, cookie = "") =>
   SELF.fetch(`${ORIGIN}/api${path}`, {
     method: "POST",
-    headers: { origin: ORIGIN, "content-type": "application/json", cookie },
+    headers: { origin: ORIGIN, "content-type": "application/json", cookie, "cf-connecting-ip": ip },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-const sessionCookie = (res: Response) => res.headers.get("set-cookie")?.split(";")[0] ?? "";
+const cookieNamed = (res: Response, name: string) =>
+  res.headers.getSetCookie().map((c) => c.split(";")[0]).find((c) => c.startsWith(`${name}=`)) ?? "";
+const sessionCookie = (res: Response) => cookieNamed(res, "__Host-moomoo");
+
+/** Starts a login: returns the WebAuthn options and the signed challenge cookie. */
+async function loginOptions() {
+  const res = await post("/auth/login/options");
+  return { options: ((await res.json()) as any).options, cookie: cookieNamed(res, "__Host-moomoo-login") };
+}
 
 async function inviteFor(name: string) {
   const id = crypto.randomUUID();
@@ -104,14 +118,15 @@ describe("passkeys", () => {
     // The invite is single use.
     expect((await post("/auth/register/options", { invite })).status).toBe(400);
 
-    const lo: any = await (await post("/auth/login/options")).json();
-    const login = await post("/auth/login/verify", { flow_id: lo.flow_id, response: await authr.get(lo.options) });
+    const lo = await loginOptions();
+    const response = await authr.get(lo.options);
+    const login = await post("/auth/login/verify", { response }, lo.cookie);
     expect(login.status).toBe(200);
     const me2 = await SELF.fetch(`${ORIGIN}/api/me`, { headers: { cookie: sessionCookie(login) } });
     expect(me2.status).toBe(200);
 
-    // Challenges are single use too.
-    expect((await post("/auth/login/verify", { flow_id: lo.flow_id, response: await authr.get(lo.options) })).status).toBe(400);
+    // Replaying a captured login (same challenge cookie, same signed response) is rejected.
+    expect((await post("/auth/login/verify", { response }, lo.cookie)).status).toBe(400);
   });
 
   it("lets one invite register only one passkey, even when two verifies race", async () => {
@@ -129,8 +144,8 @@ describe("passkeys", () => {
     expect(creds!.n).toBe(1);
     // The loser's passkey must not be able to log in.
     const loser = ra.status === 400 ? a : b;
-    const lo: any = await (await post("/auth/login/options")).json();
-    expect((await post("/auth/login/verify", { flow_id: lo.flow_id, response: await loser.get(lo.options) })).status).toBe(400);
+    const lo = await loginOptions();
+    expect((await post("/auth/login/verify", { response: await loser.get(lo.options) }, lo.cookie)).status).toBe(400);
   });
 
   it("rejects a passkey ceremony from another origin", async () => {
@@ -148,5 +163,32 @@ describe("passkeys", () => {
     const cookie = sessionCookie(await post("/auth/register/verify", { flow_id: opts.flow_id, response: await authr.create(opts.options) }));
     await post("/auth/logout", undefined, cookie);
     expect((await SELF.fetch(`${ORIGIN}/api/me`, { headers: { cookie } })).status).toBe(401);
+  });
+
+  it("starting a login writes nothing to the database", async () => {
+    const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM challenges").first<{ n: number }>();
+    for (let i = 0; i < 10; i++) expect((await post("/auth/login/options")).status).toBe(200);
+    const after = await env.DB.prepare("SELECT COUNT(*) AS n FROM challenges").first<{ n: number }>();
+    expect(after!.n).toBe(before!.n);
+  });
+
+  it("rejects a tampered or missing login challenge cookie", async () => {
+    const invite = await inviteFor("pk-tamper");
+    const authr = await softAuthenticator();
+    const opts: any = await (await post("/auth/register/options", { invite })).json();
+    await post("/auth/register/verify", { flow_id: opts.flow_id, response: await authr.create(opts.options) });
+
+    const lo = await loginOptions();
+    const [name, value] = lo.cookie.split("=");
+    const forged = `${name}=${value.replace(/.$/, (c) => (c === "0" ? "1" : "0"))}`;
+    expect((await post("/auth/login/verify", { response: await authr.get(lo.options) }, forged)).status).toBe(400);
+    expect((await post("/auth/login/verify", { response: await authr.get(lo.options) })).status).toBe(400);
+  });
+
+  it("rate limits the auth endpoints per IP", async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 25; i++) statuses.push((await post("/auth/login/options")).status);
+    expect(statuses.slice(0, 20).every((s) => s === 200)).toBe(true);
+    expect(statuses.slice(20)).toContain(429);
   });
 });

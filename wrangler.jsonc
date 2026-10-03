@@ -28,6 +28,10 @@
 			"migrations_dir": "migrations"
 		}
 	],
+	// Per-IP limit on the unauthenticated /api/auth/* endpoints (see src/index.ts).
+	"ratelimits": [
+		{ "name": "AUTH_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+	],
 	// Marks unanswered rings lost and expires sessions/challenges.
 	"triggers": {
 		"crons": [
@@ -43,6 +47,7 @@
 	//   HA_WEBHOOK_URL    full Nabu Casa cloudhook URL of the "MooMoo: remote ring" automation
 	//   HA_INGEST_SECRET  shared secret HA uses to sign pushes to /api/ha/events
 	//   HA_RING_SECRET    shared secret the Worker uses to sign its webhook calls to HA
+	//   AUTH_COOKIE_SECRET  signs the short-lived login challenge cookie
 
 	"observability": {
       "logs": {

@@ -20,6 +20,13 @@ app.route("/api/ha", ha);
 
 // No CORS headers are ever sent: the API is same-origin only.
 app.use("/api/*", requireSameOrigin);
+// The auth endpoints are the only ones reachable without a session: rate limit them per IP.
+app.use("/api/auth/*", async (c, next) => {
+  const ip = c.req.header("CF-Connecting-IP") ?? "unknown";
+  const { success } = await c.env.AUTH_LIMITER.limit({ key: ip });
+  if (!success) return c.json({ error: "rate_limited", message: "Too many tries. Give it a minute." }, 429);
+  await next();
+});
 app.route("/api/auth", auth);
 
 app.use("/api/admin/*", requireUser, requireAdmin);

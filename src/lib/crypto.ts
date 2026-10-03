@@ -48,3 +48,9 @@ export async function haSignature(secret: string, ts: string, body: Uint8Array |
 export async function ringSignature(secret: string, ts: number, pattern: string, ringId: string): Promise<string> {
   return sha256Hex(`${secret}.${ts}.${await sha256Hex(`${pattern}.${ringId}`)}.${secret}`);
 }
+
+export async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

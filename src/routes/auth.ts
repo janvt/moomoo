@@ -6,15 +6,55 @@ import {
   type AuthenticationResponseJSON,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppEnv, User } from "../env";
-import { randomToken, sha256Hex } from "../lib/crypto";
+import { hmacSha256Hex, randomToken, sha256Hex, timingSafeEqual } from "../lib/crypto";
 import { audit } from "../lib/db";
 import { createSession, destroySession } from "../lib/session";
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const LOGIN_COOKIE = "__Host-moomoo-login";
 
 export const auth = new Hono<AppEnv>();
+
+/**
+ * Anonymous callers must not be able to write to D1. The login challenge
+ * therefore lives in a short-lived signed cookie, not a challenges row:
+ *   <expires_at>.<challenge>.<hmac(AUTH_COOKIE_SECRET, "login.<expires_at>.<challenge>")>
+ * Single use is enforced after a passkey signature verifies (see markChallengeUsed).
+ */
+async function issueLoginChallenge(c: Context<AppEnv>, challenge: string): Promise<void> {
+  const exp = Date.now() + CHALLENGE_TTL_MS;
+  const mac = await hmacSha256Hex(c.env.AUTH_COOKIE_SECRET, `login.${exp}.${challenge}`);
+  setCookie(c, LOGIN_COOKIE, `${exp}.${challenge}.${mac}`, {
+    httpOnly: true,
+    secure: true,
+    sameSite: "Strict",
+    path: "/",
+    maxAge: CHALLENGE_TTL_MS / 1000,
+  });
+}
+
+async function takeLoginChallenge(c: Context<AppEnv>): Promise<{ challenge: string; exp: number } | null> {
+  const raw = getCookie(c, LOGIN_COOKIE);
+  deleteCookie(c, LOGIN_COOKIE, { path: "/", secure: true });
+  const m = raw?.match(/^(\d{13})\.([A-Za-z0-9_-]{16,128})\.([0-9a-f]{64})$/);
+  if (!m) return null;
+  const [, expStr, challenge, mac] = m;
+  const exp = Number(expStr);
+  if (exp < Date.now()) return null;
+  const expected = await hmacSha256Hex(c.env.AUTH_COOKIE_SECRET, `login.${exp}.${challenge}`);
+  return timingSafeEqual(mac, expected) ? { challenge, exp } : null;
+}
+
+/** Records a verified login challenge; false if it was already used (a replay). */
+async function markChallengeUsed(c: Context<AppEnv>, challenge: string, exp: number): Promise<boolean> {
+  const res = await c.env.DB.prepare("INSERT OR IGNORE INTO challenges (id, challenge, kind, expires_at) VALUES (?, ?, 'login', ?)")
+    .bind(`used:${await sha256Hex(challenge)}`, "", exp)
+    .run();
+  return res.meta.changes === 1;
+}
 
 async function inviteUser(c: { env: AppEnv["Bindings"] }, inviteHash: string): Promise<User | null> {
   return c.env.DB.prepare(
@@ -25,7 +65,7 @@ async function inviteUser(c: { env: AppEnv["Bindings"] }, inviteHash: string): P
     .first<User>();
 }
 
-async function takeChallenge(c: { env: AppEnv["Bindings"] }, flowId: unknown, kind: "register" | "login") {
+async function takeChallenge(c: { env: AppEnv["Bindings"] }, flowId: unknown, kind: "register") {
   if (typeof flowId !== "string") return null;
   // DELETE ... RETURNING makes each challenge single-use.
   return c.env.DB.prepare(
@@ -108,17 +148,15 @@ auth.post("/register/verify", async (c) => {
 });
 
 auth.post("/login/options", async (c) => {
+  if (!c.env.AUTH_COOKIE_SECRET) throw new Error("AUTH_COOKIE_SECRET is not set");
   const options = await generateAuthenticationOptions({ rpID: c.env.RP_ID, userVerification: "preferred" });
-  const flowId = randomToken(16);
-  await c.env.DB.prepare("INSERT INTO challenges (id, challenge, kind, expires_at) VALUES (?, ?, 'login', ?)")
-    .bind(flowId, options.challenge, Date.now() + CHALLENGE_TTL_MS)
-    .run();
-  return c.json({ flow_id: flowId, options });
+  await issueLoginChallenge(c, options.challenge);
+  return c.json({ options });
 });
 
 auth.post("/login/verify", async (c) => {
-  const body = await c.req.json<{ flow_id?: string; response?: AuthenticationResponseJSON }>().catch(() => ({}) as never);
-  const ch = await takeChallenge(c, body.flow_id, "login");
+  const body = await c.req.json<{ response?: AuthenticationResponseJSON }>().catch(() => ({}) as never);
+  const ch = await takeLoginChallenge(c);
   if (!ch || !body.response) return c.json({ error: "expired", message: "That took too long. Try again." }, 400);
 
   const cred = await c.env.DB.prepare("SELECT id, user_id, public_key, counter, transports FROM credentials WHERE id = ?")
@@ -145,6 +183,9 @@ auth.post("/login/verify", async (c) => {
     return c.json({ error: "passkey_failed", message: `Login failed: ${(e as Error).message}` }, 400);
   }
   if (!verification.verified) return c.json({ error: "passkey_failed", message: "Login failed." }, 400);
+  if (!(await markChallengeUsed(c, ch.challenge, ch.exp))) {
+    return c.json({ error: "expired", message: "That login was already used. Try again." }, 400);
+  }
 
   await c.env.DB.prepare("UPDATE credentials SET counter = ?, last_used_at = ? WHERE id = ?")
     .bind(verification.authenticationInfo.newCounter, Date.now(), cred.id)
