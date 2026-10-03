@@ -80,7 +80,9 @@ async function sendRing(env: Env, user: User, pattern: Pattern): Promise<RingOut
     const r = await fetch(env.HA_WEBHOOK_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ pattern, ring_id: id, ts, sig }),
+      // `from` and `notify` only shape HA's notification to Jan (friends' rings get one,
+      // with reaction buttons); they're display data, outside the signature.
+      body: JSON.stringify({ pattern, ring_id: id, ts, sig, from: user.name, notify: user.role === "friend" }),
       signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) failure = `HA answered ${r.status}`;

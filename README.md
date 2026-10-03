@@ -31,7 +31,14 @@ Cooldown (10 s, global), rings per hour per friend (12) and the HA answer timeou
 
 HA adds its own cooldown that lasts as long as the profile is actually playing (`durations` in the package: tinkle 3 s, quiet 5 s, loud 6 s, obnoxious 21 s). A ring that arrives mid-swing is denied with "The bell is still swinging" instead of being silently dropped by the firmware.
 
-## Stats
+## Reactions
+
+Jan can react to a friend's ring that rang with ❤️ 🔥 😂 🍆. There's one reaction per ring, tapping it again clears it, and the friend sees "Jan: 🔥" in her ring history.
+
+- **On the site:** buttons under each of her rings in "Reign of terror" (Jan's view only). They call `PUT /api/admin/rings/:id/reaction`.
+- **On Jan's phone:** after one of her rings goes through, HA sends a notification ("Elly rang obnoxious 🚨") with the four emojis as action buttons. "MooMoo: reaction" turns the tap into a signed `{type: "reaction"}` push to `/api/ha/events`. The webhook tells HA whether to notify (`notify`) and who rang (`from`); both are display data outside the ring signature.
+
+
 
 Everything is computed from the database on request. Days and hours are counted in Europe/Zurich time.
 

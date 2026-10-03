@@ -1,8 +1,9 @@
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
-import type { AppEnv } from "../env";
+import { isReaction, type AppEnv } from "../env";
 import { randomToken, sha256Hex } from "../lib/crypto";
 import { SETTING_KEYS, audit, getSettings } from "../lib/db";
+import { setReaction } from "../lib/reactions";
 import { SESSION_COOKIE } from "../lib/session";
 import { reliabilityStats } from "../lib/stats";
 
@@ -114,6 +115,15 @@ admin.delete("/credentials/:id", async (c) => {
     audit(c.env, me.id, "passkey.delete", { user_id: cred.user_id, credential: cred.id }),
   ]);
   return c.json({ ok: true });
+});
+
+/** Jan's reaction on a friend's ring; `null` clears it. */
+admin.put("/rings/:id/reaction", async (c) => {
+  const { reaction } = await c.req.json<{ reaction?: unknown }>().catch(() => ({ reaction: undefined }));
+  if (reaction !== null && !isReaction(reaction)) return c.json({ error: "bad_reaction", message: "Unknown reaction." }, 400);
+  const out = await setReaction(c.env, c.req.param("id"), reaction, c.get("user").id);
+  if (!out.ok) return c.json({ error: out.error, message: out.message }, out.status);
+  return c.json({ ok: true, reaction });
 });
 
 admin.get("/reliability", async (c) => c.json(await reliabilityStats(c.env)));

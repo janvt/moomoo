@@ -69,6 +69,9 @@ automation:
       # when you retune a profile in script.moomoo_ring.
       durations: { tinkle: 3, quiet: 5, loud: 6, obnoxious: 21 }
       probe: binary_sensor.living_room_moomoo_bell_at_centre
+      # Jan's phone (HA companion app). Friends' rings notify it with reaction buttons.
+      notify_action: notify.mobile_app_schmatzphone
+      icons: { tinkle: "🎐", quiet: "🔔", loud: "📯", obnoxious: "🚨" }
       body: "{{ trigger.json if trigger.json is mapping else {} }}"
       pattern: "{{ body.get('pattern', '') | string }}"
       ring_id: "{{ body.get('ring_id', '') | string }}"
@@ -152,6 +155,51 @@ automation:
                 ring_id: "{{ ring_id }}"
                 status: rung
                 message: ""
+          # Tell Jan, with one button per reaction. Tapping one fires
+          # mobile_app_notification_action, handled by "MooMoo: reaction" below.
+          - if: "{{ body.get('notify', false) is sameas true }}"
+            then:
+              - action: "{{ notify_action }}"
+                continue_on_error: true
+                data:
+                  title: MooMoo
+                  message: >-
+                    {{ (body.get('from', 'Someone') | string)[:30] }} rang
+                    {{ pattern }} {{ icons.get(pattern, '🔔') }}
+                  data:
+                    tag: "moomoo-{{ ring_id }}"
+                    actions:
+                      - action: "MOOMOO_REACT|heart|{{ ring_id }}"
+                        title: "❤️"
+                      - action: "MOOMOO_REACT|fire|{{ ring_id }}"
+                        title: "🔥"
+                      - action: "MOOMOO_REACT|joy|{{ ring_id }}"
+                        title: "😂"
+                      - action: "MOOMOO_REACT|eggplant|{{ ring_id }}"
+                        title: "🍆"
+
+  - id: moomoo_reaction
+    alias: "MooMoo: reaction"
+    description: Sends the reaction Jan tapped on a "she rang" notification to moomoo.ing.
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: event
+        event_type: mobile_app_notification_action
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.action is string and trigger.event.data.action.startswith('MOOMOO_REACT|') }}"
+    variables:
+      parts: "{{ trigger.event.data.action.split('|') }}"
+    actions:
+      - action: rest_command.moomoo_push
+        continue_on_error: true
+        data:
+          ts: "{{ now().timestamp() | int }}"
+          event:
+            type: reaction
+            reaction: "{{ parts[1] }}"
+            ring_id: "{{ parts[2] }}"
 
   - id: moomoo_push_state
     alias: "MooMoo: push state to moomoo.ing"

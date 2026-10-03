@@ -58,7 +58,7 @@ api.get("/rings", async (c) => {
   const q =
     user.role === "admin"
       ? c.env.DB.prepare(
-          "SELECT r.*, u.name AS user_name FROM rings r JOIN users u ON u.id = r.user_id ORDER BY requested_at DESC LIMIT ?",
+          "SELECT r.*, u.name AS user_name, u.role AS user_role FROM rings r JOIN users u ON u.id = r.user_id ORDER BY requested_at DESC LIMIT ?",
         ).bind(limit)
       : c.env.DB.prepare("SELECT * FROM rings WHERE user_id = ? ORDER BY requested_at DESC LIMIT ?").bind(user.id, limit);
   const { results } = await q.all();

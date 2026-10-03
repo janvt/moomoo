@@ -2,6 +2,7 @@ import { createPasskey, getPasskey, supported } from "./webauthn.js";
 
 const $app = document.getElementById("app");
 const PATTERN_ICON = { tinkle: "🎐", quiet: "🔔", loud: "📯", obnoxious: "🚨" };
+const REACTIONS = { heart: "❤️", fire: "🔥", joy: "😂", eggplant: "🍆" };
 const STATUS_TEXT = { pending: "on its way…", rung: "rang", denied: "denied", failed: "failed", lost: "lost" };
 
 // ---------- tiny DOM helper (never uses innerHTML for data) ----------
@@ -271,7 +272,43 @@ async function bellView() {
   }
 
   const history = h("ol", { class: "history" });
+  const isAdmin = me.user.role === "admin";
+  let historyList = [];
+
+  // Jan reacts to friends' rings; friends see his reaction on theirs.
+  function reactionRow(r) {
+    if (isAdmin && r.user_role === "friend" && r.status === "rung") {
+      return h(
+        "span",
+        { class: "reactions", role: "group", "aria-label": "React" },
+        ...Object.entries(REACTIONS).map(([id, emoji]) =>
+          h(
+            "button",
+            {
+              class: `react${r.reaction === id ? " picked" : ""}`,
+              "aria-pressed": String(r.reaction === id),
+              title: r.reaction === id ? "Remove reaction" : `React ${emoji}`,
+              onclick: async () => {
+                const next = r.reaction === id ? null : id;
+                try {
+                  await api("PUT", `/admin/rings/${r.id}/reaction`, { reaction: next });
+                  r.reaction = next;
+                  renderHistory(historyList);
+                } catch (e) {
+                  toast(e.message, "bad");
+                }
+              },
+            },
+            emoji,
+          ),
+        ),
+      );
+    }
+    return r.reaction && h("span", { class: "reacted", title: "Jan's reaction" }, `Jan: ${REACTIONS[r.reaction] ?? ""}`);
+  }
+
   function renderHistory(list) {
+    historyList = list;
     history.replaceChildren(
       ...(list.length
         ? list.map((r) =>
@@ -279,9 +316,10 @@ async function bellView() {
               "li",
               { class: `ring-${r.status}` },
               h("span", { class: "when" }, stamp(r.requested_at)),
-              h("span", {}, `${PATTERN_ICON[r.pattern] ?? ""} ${r.pattern}`),
+              h("span", {}, `${PATTERN_ICON[r.pattern] ?? ""} ${r.pattern}`, isAdmin && r.user_name ? h("span", { class: "muted small" }, ` · ${r.user_name}`) : null),
               h("span", { class: "st" }, STATUS_TEXT[r.status]),
               r.message && h("span", { class: "msg" }, r.message),
+              reactionRow(r),
             ),
           )
         : [h("li", { class: "muted" }, "Nothing yet. The barn is suspiciously quiet.")]),
@@ -307,7 +345,11 @@ async function bellView() {
       if (--cooldown === 0) refresh().catch(() => {});
       else renderButtons();
     }, 1000),
-    setInterval(() => refresh().catch(() => {}), 15000),
+    setInterval(() => {
+      refresh().catch(() => {});
+      // Picks up Jan's reactions (and rings from other devices) without a reload.
+      api("GET", "/rings?limit=10").then((r) => renderHistory(r.rings), () => {});
+    }, 15000),
   );
 }
 

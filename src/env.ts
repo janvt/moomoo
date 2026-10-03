@@ -38,3 +38,17 @@ export type Pattern = keyof typeof PATTERNS;
 export function isPattern(v: unknown): v is Pattern {
   return typeof v === "string" && Object.hasOwn(PATTERNS, v);
 }
+
+/** Reactions Jan can put on a friend's ring. */
+export const REACTIONS = {
+  heart: "❤️",
+  fire: "🔥",
+  joy: "😂",
+  eggplant: "🍆",
+} as const;
+
+export type Reaction = keyof typeof REACTIONS;
+
+export function isReaction(v: unknown): v is Reaction {
+  return typeof v === "string" && Object.hasOwn(REACTIONS, v);
+}

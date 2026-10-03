@@ -1,7 +1,8 @@
 import { Hono } from "hono";
-import type { AppEnv } from "../env";
+import { isReaction, type AppEnv } from "../env";
 import { haSignature, sha256Hex, timingSafeEqual } from "../lib/crypto";
 import { STATE_STALE_MS, audit } from "../lib/db";
+import { setReaction } from "../lib/reactions";
 import { resolveRing } from "../lib/rings";
 
 /** Accept pushes signed within this window either side of now. */
@@ -11,6 +12,7 @@ const MAX_BODY = 4096;
 export const ha = new Hono<AppEnv>();
 
 type StateEvent = { type: "state"; sleep?: unknown; online?: unknown };
+type ReactionEvent = { type: "reaction"; ring_id?: unknown; reaction?: unknown };
 type RingResultEvent = { type: "ring_result"; ring_id?: unknown; status?: unknown; message?: unknown; reason?: unknown };
 
 /**
@@ -37,7 +39,7 @@ ha.post("/events", async (c) => {
     .run();
   if (fresh.meta.changes !== 1) return c.json({ error: "replay" }, 409);
 
-  let event: StateEvent | RingResultEvent;
+  let event: StateEvent | RingResultEvent | ReactionEvent;
   try {
     event = JSON.parse(new TextDecoder().decode(raw));
   } catch {
@@ -73,6 +75,15 @@ ha.post("/events", async (c) => {
     const updated = await resolveRing(c.env, e.ring_id, e.status, message, reason);
     await audit(c.env, null, `ring.${e.status}`, { ring_id: e.ring_id, message, reason, applied: updated }).run();
     return c.json({ ok: true, applied: updated });
+  }
+
+  // Jan tapped a reaction on HA's "she rang" notification.
+  if (event?.type === "reaction") {
+    const e = event as ReactionEvent;
+    if (typeof e.ring_id !== "string" || !isReaction(e.reaction)) return c.json({ error: "bad_event" }, 400);
+    const admin = await c.env.DB.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1").first<{ id: string }>();
+    const out = await setReaction(c.env, e.ring_id, e.reaction, admin?.id ?? null);
+    return out.ok ? c.json({ ok: true }) : c.json({ error: out.error }, out.status);
   }
 
   return c.json({ error: "unknown_event" }, 400);

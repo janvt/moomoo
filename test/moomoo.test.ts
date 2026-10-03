@@ -50,7 +50,7 @@ describe("auth", () => {
 });
 
 describe("ringing", () => {
-  it("sends HA only pattern + ring_id, signed with a fresh timestamp", async () => {
+  it("sends HA the ring, signed with a fresh timestamp, plus who to show in the notification", async () => {
     const { cookie } = await makeUser("f-quiet");
     const res = await call(cookie, "POST", "/api/ring", { pattern: "loud" });
     expect(res.status).toBe(202);
@@ -59,7 +59,7 @@ describe("ringing", () => {
     expect(haCalls).toHaveLength(1);
     const { pattern, ring_id, ts, sig, ...rest } = haCalls[0].body;
     expect(haCalls[0].url).toBe(env.HA_WEBHOOK_URL);
-    expect({ pattern, ring_id, extra: rest }).toEqual({ pattern: "loud", ring_id: ring.id, extra: {} });
+    expect({ pattern, ring_id, extra: rest }).toEqual({ pattern: "loud", ring_id: ring.id, extra: { from: "f-quiet", notify: true } });
     expect(Math.abs(Date.now() / 1000 - ts)).toBeLessThan(5);
     expect(sig).toBe(await ringSignature(env.HA_RING_SECRET, ts, "loud", ring.id));
   });
