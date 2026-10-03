@@ -64,8 +64,8 @@ a { color: var(--meadow); }
 @keyframes sway { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }
 @media (prefers-reduced-motion: reduce) { .bell { animation: none; } }
 
-.nav { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-.nav a, .nav .link { padding: 6px 12px; border-radius: 999px; text-decoration: none; color: var(--ink); }
+.nav { display: flex; justify-content: center; gap: 2px; flex-wrap: wrap; margin-bottom: 8px; }
+.nav a, .nav .link { padding: 6px 9px; border-radius: 999px; text-decoration: none; color: var(--ink); }
 .nav a.active { background: var(--meadow); color: var(--snow); }
 
 .card {
@@ -242,3 +242,7 @@ footer p { margin: 0 0 4px; }
 .badge-progress { display: block; width: 100%; height: 5px; margin-top: 4px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 18%, transparent); overflow: hidden; }
 .badge-progress .bar-fill { background: var(--tier); border-radius: 999px; }
 .badge-count { font-size: 0.65rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.reveal { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); }
+.recent-rosettes { list-style: none; padding: 0; margin: 0 0 6px; }
+.recent-rosettes li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.badge.secret:not(.got) { border-style: dashed; }

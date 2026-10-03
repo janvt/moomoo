@@ -220,6 +220,24 @@ describe("the Viehschau", () => {
     expect(((await (await call(e.cookie, "GET", "/api/me")).json()) as any).unseen_achievements).toEqual([]);
   });
 
+  it("shows Jan every friend's Viehschau, secrets hidden unless he reveals them", async () => {
+    const jan = await makeUser("t-jan-v", "admin");
+    const e = await ellyWithPhone("t-elly-v");
+    await ringRow(e.id, Date.now() - MIN);
+    await evaluateAchievements(env, e.id);
+    const find = (body: any) => body.friends.find((f: any) => f.id === e.id);
+
+    const hidden = find(await (await call(jan.cookie, "GET", "/api/admin/viehschau")).json());
+    expect(hidden).toMatchObject({ name: "t-elly-v", total: ACHIEVEMENTS.length });
+    expect(hidden.unlocked).toBeGreaterThan(0);
+    expect(hidden.achievements.find((a: any) => a.id === "oops").name).toBe("???");
+
+    const revealed = find(await (await call(jan.cookie, "GET", "/api/admin/viehschau?reveal=1")).json());
+    expect(revealed.achievements.find((a: any) => a.id === "oops")).toMatchObject({ name: "Oops.", unlocked_at: null });
+
+    expect((await call(e.cookie, "GET", "/api/admin/viehschau?reveal=1")).status).toBe(403);
+  });
+
   it("never gives Jan achievements", async () => {
     const jan = await makeUser("t-jan", "admin");
     await ringRow(jan.id, Date.now());

@@ -8,6 +8,7 @@ import { notifyReaction } from "../lib/push";
 import { setReaction } from "../lib/reactions";
 import { SESSION_COOKIE } from "../lib/session";
 import { reliabilityStats } from "../lib/stats";
+import { trophyBarn } from "../lib/trophies";
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // An unused admin invite is an admin-level bearer token, so it lives much shorter.
@@ -133,6 +134,14 @@ admin.put("/rings/:id/reaction", async (c) => {
     (reaction ? notifyReaction(c.env, c.req.param("id"), reaction) : Promise.resolve()).then(() => afterActivity(c.env, out.ownerId)),
   );
   return c.json({ ok: true, reaction });
+});
+
+/** Every friend's Viehschau. `?reveal=1` also names secrets she hasn't earned. */
+admin.get("/viehschau", async (c) => {
+  const reveal = c.req.query("reveal") === "1";
+  const { results } = await c.env.DB.prepare("SELECT id, name FROM users WHERE role = 'friend' ORDER BY created_at").all<{ id: string; name: string }>();
+  const friends = await Promise.all(results.map(async (f) => ({ ...f, ...(await trophyBarn(c.env, f.id, Date.now(), reveal)) })));
+  return c.json({ friends });
 });
 
 admin.get("/reliability", async (c) => c.json(await reliabilityStats(c.env)));

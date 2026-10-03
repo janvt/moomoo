@@ -71,8 +71,8 @@ export async function evaluateAchievements(env: Env, userId: string, now = Date.
   return fresh.map((a) => a.id);
 }
 
-/** The Viehschau as she sees it: secrets stay "???" until unlocked. */
-export async function trophyBarn(env: Env, userId: string, now = Date.now()) {
+/** The Viehschau as she sees it: secrets stay "???" until unlocked (unless `reveal`, for Jan). */
+export async function trophyBarn(env: Env, userId: string, now = Date.now(), reveal = false) {
   const [ctx, { results: have }] = await Promise.all([
     achievementContext(env, userId, now),
     env.DB.prepare("SELECT achievement_id, unlocked_at FROM user_achievements WHERE user_id = ?").bind(userId).all<{ achievement_id: string; unlocked_at: number }>(),
@@ -80,7 +80,7 @@ export async function trophyBarn(env: Env, userId: string, now = Date.now()) {
   const unlockedAt = new Map(have.map((h) => [h.achievement_id, h.unlocked_at]));
   const achievements = ACHIEVEMENTS.map((a) => {
     const at = unlockedAt.get(a.id) ?? null;
-    const hidden = a.secret && !at;
+    const hidden = a.secret && !at && !reveal;
     return {
       id: a.id,
       tier: a.tier,

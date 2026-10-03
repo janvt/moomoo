@@ -82,7 +82,8 @@ function shell(...content) {
     ? h(
         "nav",
         { class: "nav" },
-        h("a", { href: "#/", class: location.hash.startsWith("#/admin") ? "" : "active" }, "Bell"),
+        h("a", { href: "#/", class: /^#\/(admin|viehschau)/.test(location.hash) ? "" : "active" }, "Bell"),
+        me.user.role === "admin" && h("a", { href: "#/viehschau", class: location.hash.startsWith("#/viehschau") ? "active" : "" }, "🎀 Viehschau"),
         me.user.role === "admin" && h("a", { href: "#/admin", class: location.hash.startsWith("#/admin") ? "active" : "" }, "Barn office"),
         h("button", { class: "link", onclick: logout }, "Log out"),
       )
@@ -472,6 +473,37 @@ const TIERS = [
   ["bronze", "Bronze rosette"],
 ];
 
+/** The rosettes grouped by placing, as badge grids. Shared by her card and Jan's tab. */
+function viehschauTiers(barn) {
+  return TIERS.map(([tier, label]) => {
+    const items = barn.achievements.filter((a) => a.tier === tier);
+    return h(
+      "section",
+      { class: `tier tier-${tier}` },
+      h("h3", {}, `${label} · ${items.filter((a) => a.unlocked_at).length}/${items.length}`),
+      h(
+        "ul",
+        { class: "badges" },
+        ...items.map((a) => {
+          const bar = a.progress && h("span", { class: "badge-progress" }, barFill((a.progress[0] / a.progress[1]) * 100));
+          return h(
+            "li",
+            {
+              class: `badge${a.unlocked_at ? " got" : ""}${a.secret ? " secret" : ""}`,
+              title: a.unlocked_at ? `Unlocked ${stamp(a.unlocked_at)}` : a.progress ? `${a.progress[0]} / ${a.progress[1]}` : "Locked",
+            },
+            h("span", { class: "badge-emoji", "aria-hidden": "true" }, a.emoji),
+            h("span", { class: "badge-name" }, a.name),
+            h("span", { class: "badge-desc" }, a.description),
+            bar,
+            a.progress && h("span", { class: "badge-count" }, `${a.progress[0]} / ${a.progress[1]}`),
+          );
+        }),
+      ),
+    );
+  });
+}
+
 function trophyCard() {
   const card = h("details", { class: "card trophies" });
   async function render() {
@@ -491,33 +523,7 @@ function trophyCard() {
         h("span", { class: "trophy-count" }, ` ${barn.unlocked} / ${barn.total}`),
         latest && h("span", { class: "trophy-latest" }, ` ${latest}`),
       ),
-      ...TIERS.map(([tier, label]) => {
-        const items = barn.achievements.filter((a) => a.tier === tier);
-        return h(
-          "section",
-          { class: `tier tier-${tier}` },
-          h("h3", {}, `${label} · ${items.filter((a) => a.unlocked_at).length}/${items.length}`),
-          h(
-            "ul",
-            { class: "badges" },
-            ...items.map((a) => {
-              const bar = a.progress && h("span", { class: "badge-progress" }, barFill((a.progress[0] / a.progress[1]) * 100));
-              return h(
-                "li",
-                {
-                  class: `badge${a.unlocked_at ? " got" : ""}`,
-                  title: a.unlocked_at ? `Unlocked ${stamp(a.unlocked_at)}` : a.progress ? `${a.progress[0]} / ${a.progress[1]}` : "Locked",
-                },
-                h("span", { class: "badge-emoji", "aria-hidden": "true" }, a.emoji),
-                h("span", { class: "badge-name" }, a.name),
-                h("span", { class: "badge-desc" }, a.description),
-                bar,
-                a.progress && h("span", { class: "badge-count" }, `${a.progress[0]} / ${a.progress[1]}`),
-              );
-            }),
-          ),
-        );
-      }),
+      ...viehschauTiers(barn),
     );
     card.open = open;
   }
@@ -538,6 +544,42 @@ async function maybeTrophyStorm(m, card) {
   toast(fresh.length === 1 ? `🎀 New rosette: ${fresh[0].name} ${fresh[0].emoji}` : `🎀 ${ids.length} new rosettes at the Viehschau!`, "ok");
   api("POST", "/achievements/seen", { ids }).catch(() => {});
   card?.refresh?.().catch(() => {});
+}
+
+// ---------- Jan's Viehschau tab ----------
+async function viehschauView(reveal = false) {
+  clearTimers();
+  const { friends } = await api("GET", `/admin/viehschau${reveal ? "?reveal=1" : ""}`);
+  const toggle = h(
+    "label",
+    { class: "reveal" },
+    h("input", { type: "checkbox", checked: reveal, onchange: (e) => viehschauView(e.target.checked).catch((err) => toast(err.message, "bad")) }),
+    " Reveal secrets 🤫",
+  );
+  shell(
+    h("section", { class: "card" }, h("h2", {}, "🎀 Viehschau"), h("p", { class: "muted small" }, "Every friend's rosettes. Secrets she hasn't earned stay hidden unless you reveal them."), toggle),
+    ...(friends.length
+      ? friends.map((f) => {
+          const recent = f.achievements
+            .filter((a) => a.unlocked_at)
+            .sort((a, b) => b.unlocked_at - a.unlocked_at)
+            .slice(0, 5);
+          return h(
+            "section",
+            { class: "card trophies" },
+            h("h2", {}, `${f.name} `, h("span", { class: "trophy-count" }, `${f.unlocked} / ${f.total}`)),
+            recent.length
+              ? h(
+                  "ul",
+                  { class: "recent-rosettes" },
+                  ...recent.map((a) => h("li", {}, h("span", {}, `${a.emoji} ${a.name}`), h("span", { class: "muted small" }, ago(a.unlocked_at)))),
+                )
+              : h("p", { class: "muted" }, "No rosettes yet."),
+            ...viehschauTiers(f),
+          );
+        })
+      : [h("section", { class: "card" }, h("p", { class: "muted" }, "No friends in the herd yet."))]),
+  );
 }
 
 // ---------- notifications (Web Push) ----------
@@ -930,6 +972,7 @@ async function route() {
   }
   try {
     if (hash.startsWith("#/admin") && me.user.role === "admin") await adminView();
+    else if (hash.startsWith("#/viehschau") && me.user.role === "admin") await viehschauView();
     else await bellView();
   } catch (e) {
     toast(e.message, "bad");

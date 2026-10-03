@@ -96,7 +96,7 @@ A 0–99 score per friend on the stats card, in [`src/lib/terror.ts`](src/lib/te
 - **The Viehschau 🎀.** Named after the Swiss cattle shows where cows win rosettes. Every achievement is a rosette: 53 of them, ranked Bronze, Silver and Gold rosette (10, 15 and 15) and Grand Champion (13), 18 of them secret. They range from "ring once" to "ring 1, 1, 2, 3, 5 times on five days in a row". Each is a pure predicate over her history in [`src/lib/achievements.ts`](src/lib/achievements.ts): add one by appending a line.
   - **When they're checked.** `afterActivity` runs after every ring attempt (refusals included), reaction, medley ring and notification opt-in, and hourly by the cron. It runs the promotion check first, so a new title counts straight away.
   - **Announcing them.** Unlocks are permanent (`user_achievements`). Each one gets a push ("🎀 New rosette at the Viehschau! Night Owl 🦉: …"); three or more at once are bundled into one push. Her open page plays a 🎀 storm with a toast, once (`seen_at`), and waits while the page is hidden.
-  - **The card.** The collapsible Viehschau card on her bell page shows progress bars for countable ones and "???" for unearned secrets. The Barn office's Herd card shows her rosette count.
+  - **The card.** The collapsible Viehschau card on her bell page shows progress bars for countable ones and "???" for unearned secrets. The Barn office's Herd card shows her rosette count, and Jan's **🎀 Viehschau** tab (`#/viehschau`, `GET /api/admin/viehschau`) shows every friend's rosettes and recent unlocks. Unearned secrets stay hidden there too unless he ticks "Reveal secrets 🤫" (`?reveal=1`), which isn't remembered between visits.
 
 ## Setup
 
