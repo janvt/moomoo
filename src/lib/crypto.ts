@@ -35,3 +35,16 @@ export function timingSafeEqual(a: string, b: string): boolean {
 export async function haSignature(secret: string, ts: string, body: Uint8Array | string): Promise<string> {
   return sha256Hex(`${secret}.${ts}.${await sha256Hex(body)}.${secret}`);
 }
+
+/**
+ * Signature the backend attaches to its webhook call, so a leaked webhook URL
+ * alone can't ring the bell. Same envelope as haSignature, with its own secret
+ * (HA_RING_SECRET) and the ring as the message:
+ *
+ *   sig = sha256(secret + "." + ts + "." + sha256(pattern + "." + ring_id) + "." + secret)
+ *
+ * Must match moomoo_ring_check in home-assistant/secrets.example.yaml.
+ */
+export async function ringSignature(secret: string, ts: number, pattern: string, ringId: string): Promise<string> {
+  return sha256Hex(`${secret}.${ts}.${await sha256Hex(`${pattern}.${ringId}`)}.${secret}`);
+}

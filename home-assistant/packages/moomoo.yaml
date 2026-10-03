@@ -11,7 +11,8 @@
 # Depends on script.moomoo_ring ("MooMoo: ring profile"), which holds the ring
 # profiles and calls the device's esphome.moomoo_ring action.
 #
-# Exposed surface: one webhook that only accepts the profile names below. The
+# Exposed surface: one webhook that only accepts calls signed by moomoo.ing
+# (moomoo_ring_check in secrets.yaml) and only the profile names below. The
 # maintenance buttons and tuning numbers are never touched;
 # binary_sensor.living_room_moomoo_bell_at_centre is only read to tell whether the device is online.
 
@@ -22,6 +23,14 @@ timer:
   moomoo_cooldown:
     name: MooMoo cooldown
     duration: "00:00:10"
+
+input_text:
+  # Last ring_id HA accepted from moomoo.ing, so a captured request can't be
+  # replayed within its 60 s freshness window.
+  moomoo_last_ring_id:
+    name: MooMoo last ring id
+    max: 64
+    initial: ""
 
 rest_command:
   # Signed push to the backend. Callers pass `ts` (unix seconds) and `event` (dict).
@@ -41,9 +50,10 @@ automation:
   - id: moomoo_remote_ring
     alias: "MooMoo: remote ring"
     description: >-
-      Called by moomoo.ing with {"pattern", "ring_id"}. HA has the final say
-      (sleep, availability, cooldown), plays the profile via script.moomoo_ring
-      and reports the verdict back.
+      Called by moomoo.ing with a signed {"pattern", "ring_id", "ts", "sig"}.
+      Unsigned, stale or replayed calls are dropped and raise a notification.
+      Otherwise HA has the final say (sleep, availability, cooldown), plays the
+      profile via script.moomoo_ring and reports the verdict back.
     mode: queued
     max: 5
     triggers:
@@ -62,10 +72,18 @@ automation:
       body: "{{ trigger.json if trigger.json is mapping else {} }}"
       pattern: "{{ body.get('pattern', '') | string }}"
       ring_id: "{{ body.get('ring_id', '') | string }}"
+      # The webhook URL alone isn't enough: the call must carry a valid signature
+      # from moomoo.ing (template in secrets.yaml, so the secret stays out of
+      # variables), be at most 60 s old, and not repeat the last accepted ring.
+      signed: !secret moomoo_ring_check
+      fresh: "{{ ((now().timestamp() - (body.get('ts', 0) | int(0))) | abs) <= 60 }}"
+      replayed: "{{ ring_id != '' and ring_id == states('input_text.moomoo_last_ring_id') }}"
       # Empty when the ring may go ahead; otherwise a short code for the site's
       # stats. The friend sees the matching message below.
       reason: >-
-        {%- if pattern not in allowed -%}
+        {%- if not signed or not fresh or replayed -%}
+          unauthorized
+        {%- elif pattern not in allowed -%}
           unknown_pattern
         {%- elif is_state('input_boolean.awake', 'off') -%}
           asleep
@@ -84,6 +102,24 @@ automation:
         offline: "The bell is offline."
         swinging: "The bell is still swinging. Give it a moment."
     actions:
+      # Forged, stale or replayed: ring nothing, tell moomoo.ing nothing, tell Jan.
+      # A fixed notification_id means a flood of attempts can't spam notifications.
+      - if: "{{ reason == 'unauthorized' }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: moomoo_unauthorized
+              title: "MooMoo: rejected webhook call"
+              message: >-
+                Someone called the MooMoo webhook without a valid signature
+                (last attempt {{ now().strftime('%Y-%m-%d %H:%M:%S') }}). If this
+                keeps happening the webhook URL has leaked: rotate moomoo_webhook_id.
+          - stop: "Unauthorized webhook call"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.moomoo_last_ring_id
+        data:
+          value: "{{ ring_id }}"
       - if: "{{ reason != '' }}"
         then:
           - action: rest_command.moomoo_push

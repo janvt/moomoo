@@ -42,6 +42,7 @@
 	// Secrets (set with `npx wrangler secret put <NAME>`):
 	//   HA_WEBHOOK_URL    full Nabu Casa cloudhook URL of the "MooMoo: remote ring" automation
 	//   HA_INGEST_SECRET  shared secret HA uses to sign pushes to /api/ha/events
+	//   HA_RING_SECRET    shared secret the Worker uses to sign its webhook calls to HA
 
 	"observability": {
       "logs": {

@@ -3,3 +3,4 @@ RP_ID=localhost
 ORIGIN=http://localhost:8787
 HA_WEBHOOK_URL=http://localhost:9999/fake-ha-webhook
 HA_INGEST_SECRET=dev-secret-change-me
+HA_RING_SECRET=dev-ring-secret-change-me

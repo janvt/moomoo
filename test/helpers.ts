@@ -26,13 +26,16 @@ export function call(cookie: string, method: string, path: string, body?: unknow
   });
 }
 
-// Each push gets its own timestamp (all within the replay window), so identical
-// bodies sent in the same second aren't rejected as replays across tests.
+// Each push gets a timestamp no other push in this file uses (counting down from
+// file load, well within the replay window), so identical bodies are never
+// rejected as replays across tests. Deriving it from "now" can collide when two
+// pushes straddle a second boundary.
+const T0 = Math.floor(Date.now() / 1000);
 let pushSeq = 0;
 
 export async function haPush(event: unknown, opts: { ts?: number; secret?: string } = {}) {
   const body = JSON.stringify(event);
-  const ts = String(opts.ts ?? Math.floor(Date.now() / 1000) - (pushSeq++ % 200));
+  const ts = String(opts.ts ?? T0 - (pushSeq++ % 240));
   const sig = await haSignature(opts.secret ?? env.HA_INGEST_SECRET, ts, body);
   return SELF.fetch(`${ORIGIN}/api/ha/events`, {
     method: "POST",

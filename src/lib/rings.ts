@@ -1,4 +1,5 @@
 import type { Env, Pattern, User } from "../env";
+import { ringSignature } from "./crypto";
 import { audit, getDeviceState, getSettings } from "./db";
 
 export interface RingRow {
@@ -72,10 +73,14 @@ async function sendRing(env: Env, user: User, pattern: Pattern): Promise<RingOut
 
   let failure: string | null = null;
   try {
+    if (!env.HA_RING_SECRET) throw new Error("HA_RING_SECRET is not set");
+    // HA rejects calls without a valid, fresh signature, so the URL alone isn't enough.
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = await ringSignature(env.HA_RING_SECRET, ts, pattern, id);
     const r = await fetch(env.HA_WEBHOOK_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ pattern, ring_id: id }),
+      body: JSON.stringify({ pattern, ring_id: id, ts, sig }),
       signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) failure = `HA answered ${r.status}`;

@@ -6,6 +6,7 @@ export interface Env {
   ORIGIN: string;
   HA_WEBHOOK_URL: string;
   HA_INGEST_SECRET: string;
+  HA_RING_SECRET: string;
 }
 
 export type Role = "friend" | "admin";

@@ -1,5 +1,7 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ringSignature } from "../src/lib/crypto";
+import { requestRing } from "../src/lib/rings";
 import { ORIGIN, call, haPush, makeUser } from "./helpers";
 
 let haCalls: { url: string; body: any }[] = [];
@@ -48,13 +50,25 @@ describe("auth", () => {
 });
 
 describe("ringing", () => {
-  it("forwards only pattern + ring_id to HA", async () => {
+  it("sends HA only pattern + ring_id, signed with a fresh timestamp", async () => {
     const { cookie } = await makeUser("f-quiet");
     const res = await call(cookie, "POST", "/api/ring", { pattern: "loud" });
     expect(res.status).toBe(202);
     const { ring }: any = await res.json();
     expect(ring.status).toBe("pending");
-    expect(haCalls).toEqual([{ url: env.HA_WEBHOOK_URL, body: { pattern: "loud", ring_id: ring.id } }]);
+    expect(haCalls).toHaveLength(1);
+    const { pattern, ring_id, ts, sig, ...rest } = haCalls[0].body;
+    expect(haCalls[0].url).toBe(env.HA_WEBHOOK_URL);
+    expect({ pattern, ring_id, extra: rest }).toEqual({ pattern: "loud", ring_id: ring.id, extra: {} });
+    expect(Math.abs(Date.now() / 1000 - ts)).toBeLessThan(5);
+    expect(sig).toBe(await ringSignature(env.HA_RING_SECRET, ts, "loud", ring.id));
+  });
+
+  it("never calls HA unsigned when HA_RING_SECRET is missing", async () => {
+    const { id } = await makeUser("f-nosecret");
+    const out = await requestRing({ ...env, HA_RING_SECRET: "" }, { id, name: "f-nosecret", role: "friend" }, "quiet");
+    expect(out.ok && out.ring.status).toBe("failed");
+    expect(haCalls).toHaveLength(0);
   });
 
   it("rejects unknown patterns before they reach HA", async () => {

@@ -53,6 +53,8 @@ npx wrangler d1 create moomoo          # put the database_id into wrangler.jsonc
 npm run db:migrate:remote
 openssl rand -hex 32                   # → HA_INGEST_SECRET (and into HA secrets.yaml)
 npx wrangler secret put HA_INGEST_SECRET
+openssl rand -hex 32                   # → HA_RING_SECRET, a different value (and into HA secrets.yaml)
+npx wrangler secret put HA_RING_SECRET
 npx wrangler secret put HA_WEBHOOK_URL # the https://hooks.nabu.casa/... URL, see below
 npm run deploy                         # custom domain moomoo.ing is attached by wrangler
 npm run invite -- --name Jan --role admin --remote
@@ -68,7 +70,7 @@ Open the printed invite link on your phone and create a passkey. Then invite the
      packages: !include_dir_named packages
    ```
 2. Copy [`home-assistant/packages/moomoo.yaml`](home-assistant/packages/moomoo.yaml) to `<config>/packages/`.
-3. Add both entries from [`home-assistant/secrets.example.yaml`](home-assistant/secrets.example.yaml) to `secrets.yaml`, with a fresh webhook id and the same `HA_INGEST_SECRET` used above.
+3. Add the three entries from [`home-assistant/secrets.example.yaml`](home-assistant/secrets.example.yaml) to `secrets.yaml`: a fresh webhook id, `moomoo_signature` with `HA_INGEST_SECRET`, and `moomoo_ring_check` with `HA_RING_SECRET`.
 4. Restart HA. Open the automation **MooMoo: remote ring**, click the webhook trigger's ⋮ menu and enable the Nabu Casa cloud webhook. Copy that URL into `wrangler secret put HA_WEBHOOK_URL`.
 5. The package expects `script.moomoo_ring` (your profile script), `binary_sensor.living_room_moomoo_bell_at_centre` (read only to tell online from offline) and `input_boolean.awake` (off = asleep).
 
@@ -127,7 +129,8 @@ Passkeys work on `http://localhost` in Chrome and Safari. `--local-upstream` in 
 - Invite tokens and WebAuthn challenges are single use. Invites and sessions are stored only as SHA-256 hashes.
 - The static assets get a strict CSP and security headers via [`public/_headers`](public/_headers). The frontend never uses `innerHTML` for data.
 - Rings, setting changes and invites are written to `audit_log`, which is visible in the Barn office.
-- Rotation: if the webhook URL leaks, generate a new `moomoo_webhook_id`, re-enable the cloudhook and update `HA_WEBHOOK_URL`. If the ingest secret leaks, change it in both places.
+- The webhook URL alone can't ring the bell. The Worker signs every call (`pattern`, `ring_id`, `ts`, `sig`, see `ringSignature`) with `HA_RING_SECRET`, a separate secret from the one HA signs with. HA drops calls that are unsigned, more than 60 s old, or repeat the last accepted `ring_id`, and raises a persistent notification ("MooMoo: rejected webhook call") so a leaked URL gets noticed.
+- Rotation: if the webhook URL leaks, generate a new `moomoo_webhook_id`, re-enable the cloudhook and update `HA_WEBHOOK_URL`. If either secret leaks, change it in both places (Worker secret and HA `secrets.yaml`).
 
 ## Later (not built)
 
