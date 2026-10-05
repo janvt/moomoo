@@ -22,7 +22,7 @@ beforeEach(async () => {
   // Each test starts with a quiet barn.
   await env.DB.batch([
     env.DB.prepare("DELETE FROM rings"),
-    env.DB.prepare("UPDATE device_state SET sleep = NULL, home = NULL, muted = NULL, online = NULL, updated_at = NULL"),
+    env.DB.prepare("UPDATE device_state SET sleep = NULL, home = NULL, muted = NULL, mute_reason = NULL, online = NULL, updated_at = NULL"),
   ]);
 });
 afterEach(() => vi.restoreAllMocks());
@@ -211,6 +211,21 @@ describe("HA ingest", () => {
     expect(((await (await call(cookie, "GET", "/api/me")).json()) as any).state.muted).toBe(true);
     await haPush({ type: "state", sleep: false, online: true, muted: false });
     expect(((await (await call(cookie, "GET", "/api/me")).json()) as any).state.muted).toBe(false);
+  });
+
+  it("shows HA's mute reason only while muted", async () => {
+    const { cookie } = await makeUser("f-mute-reason");
+    const state = async () => ((await (await call(cookie, "GET", "/api/me")).json()) as any).state;
+    await haPush({ type: "state", sleep: false, online: true, muted: true, mute_reason: "  Zoom call\u202E until 3  " });
+    expect(await state()).toMatchObject({ muted: true, mute_reason: "Zoom call until 3" });
+    // Pushes without the field keep it.
+    await haPush({ type: "state", sleep: false, online: true });
+    expect((await state()).mute_reason).toBe("Zoom call until 3");
+    await haPush({ type: "state", sleep: false, online: true, muted: false });
+    expect((await state()).mute_reason).toBeNull();
+    // Empty text clears it.
+    await haPush({ type: "state", sleep: false, online: true, muted: true, mute_reason: "" });
+    expect((await state()).mute_reason).toBeNull();
   });
 
   it("stores pushed state", async () => {

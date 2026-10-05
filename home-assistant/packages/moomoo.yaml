@@ -38,6 +38,11 @@ input_boolean:
     icon: mdi:bell-off
 
 input_text:
+  # Optional free text shown on moomoo.ing while muted ("Zoom call until 3").
+  moomoo_mute_reason:
+    name: MooMoo mute reason
+    icon: mdi:message-text
+    max: 100
   # Last ring_id HA accepted from moomoo.ing, so a captured request can't be
   # replayed within its 60 s freshness window.
   moomoo_last_ring_id:
@@ -125,7 +130,9 @@ automation:
         {%- endif -%}
       messages:
         unknown_pattern: "The cow doesn't know that pattern."
-        muted: "MooMoo is on mute 🔇. Jan hit the big snooze button."
+        muted: >-
+          {%- set why = states('input_text.moomoo_mute_reason') | trim -%}
+          MooMoo is on mute 🔇. {{ ('Jan says: ' ~ why) if why not in ['', 'unknown', 'unavailable'] else 'Jan hit the big snooze button.' }}
         asleep: "Jan is asleep. The bell is asleep. Even the cow is asleep. Try again in the morning."
         misconfigured: "The bell is misconfigured. Jan has been notified (not really, tell him)."
         offline: "The bell is offline."
@@ -306,6 +313,62 @@ automation:
             reaction: "{{ parts[1] }}"
             ring_id: "{{ parts[2] }}"
 
+  - id: moomoo_mute_reminder
+    alias: "MooMoo: still muted"
+    description: Nudges Jan once the bell has been muted for 90 minutes, with an Unmute button.
+    mode: single
+    triggers:
+      # A restart resets the clock; the 90 minutes count from HA coming back up.
+      - trigger: state
+        entity_id: input_boolean.moomoo_mute
+        to: "on"
+        for: "01:30:00"
+    variables:
+      why: "{{ states('input_text.moomoo_mute_reason') | trim }}"
+    actions:
+      - action: notify.mobile_app_schmatzphone
+        continue_on_error: true
+        data:
+          title: MooMoo 🔇
+          message: >-
+            Still on mute after 90 minutes{{ (' (' ~ why ~ ')') if why not in ['', 'unknown', 'unavailable'] else '' }}.
+            Elly's rings are being refused.
+          data:
+            tag: moomoo-mute-reminder
+            actions:
+              - action: MOOMOO_UNMUTE
+                title: "🔔 Unmute"
+
+  - id: moomoo_unmute
+    alias: "MooMoo: unmute from notification"
+    description: Handles the Unmute button on the "still muted" notification, and clears that notification once unmuted.
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: MOOMOO_UNMUTE
+        id: button
+      - trigger: state
+        entity_id: input_boolean.moomoo_mute
+        to: "off"
+        id: unmuted
+    actions:
+      - if:
+          - condition: trigger
+            id: button
+        then:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.moomoo_mute
+        else:
+          - action: notify.mobile_app_schmatzphone
+            continue_on_error: true
+            data:
+              message: clear_notification
+              data:
+                tag: moomoo-mute-reminder
+
   - id: moomoo_push_state
     alias: "MooMoo: push state to moomoo.ing"
     description: Keeps the website's "online / asleep / home / muted" up to date.
@@ -316,6 +379,8 @@ automation:
         entity_id: input_boolean.awake
       - trigger: state
         entity_id: input_boolean.moomoo_mute
+      - trigger: state
+        entity_id: input_text.moomoo_mute_reason
       # Home/away only; moves between other zones don't matter. Jan's iPhone, not
       # person.jan: the person also follows the iPad, which never leaves home.
       - trigger: state
@@ -346,6 +411,7 @@ automation:
             # Jan's helper is inverted: awake off means asleep.
             sleep: "{{ is_state('input_boolean.awake', 'off') }}"
             muted: "{{ is_state('input_boolean.moomoo_mute', 'on') }}"
+            mute_reason: "{{ states('input_text.moomoo_mute_reason') if states('input_text.moomoo_mute_reason') not in ['unknown', 'unavailable'] else '' }}"
             # Only whether Jan is home, never where he is.
             # null when HA doesn't know yet (e.g. right after a restart): the site keeps the last value.
             home: "{{ is_state('device_tracker.iphone', 'home') if states('device_tracker.iphone') not in ['unknown', 'unavailable'] else none }}"

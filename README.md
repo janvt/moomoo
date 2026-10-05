@@ -77,7 +77,7 @@ Rings HA denies because Jan is asleep aren't lost. They join a queue (at most `w
 
 ### Global mute 🔇
 
-`input_boolean.moomoo_mute` in HA silences everything: rings from moomoo.ing are denied first thing, before the sleep check, with reason `muted`. That means muted rings aren't queued, and a medley started while muted fails. `script.moomoo_ring` (dashboard tiles) and `script.moomoo_chaos` also stop when it's on. HA includes the mute in its state updates, and the site shows a "🔇 MooMoo is on mute" pill. The ESPHome "Play tuning" button talks to the device directly and isn't covered.
+`input_boolean.moomoo_mute` in HA silences everything: rings from moomoo.ing are denied first thing, before the sleep check, with reason `muted`. That means muted rings aren't queued, and a medley started while muted fails. `script.moomoo_ring` (dashboard tiles) and `script.moomoo_chaos` also stop when it's on. HA includes the mute in its state updates, and the site shows a "🔇 MooMoo is on mute" pill. Put an optional reason in `input_text.moomoo_mute_reason` ("Zoom call until 3", max 100 characters). It's shown under the pill and in the denial message while muted, and hidden once unmuted. HA leaves the text in place, so clear it or overwrite it next time. After 90 minutes on mute, HA sends you a reminder (tagged `moomoo-mute-reminder`) with a 🔔 Unmute button. The reminder clears itself once the bell is unmuted. The ESPHome "Play tuning" button talks to the device directly and isn't covered.
 
 ### Reign of Terror factor
 

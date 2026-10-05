@@ -34,6 +34,8 @@ export interface DeviceState {
   sleep: boolean | null;
   home: boolean | null;
   muted: boolean | null;
+  /** Jan's free-text reason, only while muted. */
+  mute_reason: string | null;
   online: boolean | null;
   last_ring: { at: string; pattern: string } | null;
   updated_at: number | null;
@@ -45,10 +47,11 @@ export const STATE_STALE_MS = 30 * 60 * 1000;
 
 export async function getDeviceState(env: Env): Promise<DeviceState> {
   const [r, last] = await Promise.all([
-    env.DB.prepare("SELECT sleep, home, muted, online, updated_at FROM device_state WHERE id = 1").first<{
+    env.DB.prepare("SELECT sleep, home, muted, mute_reason, online, updated_at FROM device_state WHERE id = 1").first<{
       sleep: number | null;
       home: number | null;
       muted: number | null;
+      mute_reason: string | null;
       online: number | null;
       updated_at: number | null;
     }>(),
@@ -63,6 +66,7 @@ export async function getDeviceState(env: Env): Promise<DeviceState> {
     sleep: r?.sleep == null ? null : r.sleep === 1,
     home: r?.home == null ? null : r.home === 1,
     muted: r?.muted == null ? null : r.muted === 1,
+    mute_reason: r?.muted === 1 ? (r.mute_reason ?? null) : null,
     online: r?.online == null ? null : r.online === 1,
     last_ring: last ? { at: new Date(last.resolved_at).toISOString(), pattern: last.pattern } : null,
     updated_at: r?.updated_at ?? null,

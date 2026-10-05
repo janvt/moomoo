@@ -5,16 +5,17 @@ import { STATE_STALE_MS, audit } from "../lib/db";
 import { afterActivity } from "../lib/activity";
 import { notifyReaction } from "../lib/push";
 import { setReaction } from "../lib/reactions";
-import { resolveRing } from "../lib/rings";
+import { cleanNote, resolveRing } from "../lib/rings";
 import { maybePlayWakeQueue, medleyProgress } from "../lib/wakequeue";
 
 /** Accept pushes signed within this window either side of now. */
 export const REPLAY_WINDOW_S = 300;
 const MAX_BODY = 4096;
+const MUTE_REASON_MAX = 100;
 
 export const ha = new Hono<AppEnv>();
 
-type StateEvent = { type: "state"; sleep?: unknown; home?: unknown; muted?: unknown; online?: unknown };
+type StateEvent = { type: "state"; sleep?: unknown; home?: unknown; muted?: unknown; mute_reason?: unknown; online?: unknown };
 type MedleyProgressEvent = { type: "medley_progress"; medley_id?: unknown; index?: unknown };
 type ReactionEvent = { type: "reaction"; ring_id?: unknown; reaction?: unknown };
 type RingResultEvent = { type: "ring_result"; ring_id?: unknown; status?: unknown; message?: unknown; reason?: unknown };
@@ -55,11 +56,13 @@ ha.post("/events", async (c) => {
     const bool = (v: unknown) => (typeof v === "boolean" ? (v ? 1 : 0) : null);
     const now = Date.now();
     const prev = await c.env.DB.prepare("SELECT updated_at FROM device_state WHERE id = 1").first<{ updated_at: number | null }>();
-    // Fields HA couldn't determine (null) keep their previous value.
+    // Fields HA couldn't determine (null) keep their previous value. An empty reason clears it.
+    const hasReason = typeof e.mute_reason === "string";
     const stmts = [
       c.env.DB.prepare(
-        "UPDATE device_state SET sleep = COALESCE(?1, sleep), online = COALESCE(?2, online), home = COALESCE(?4, home), muted = COALESCE(?5, muted), updated_at = ?3 WHERE id = 1",
-      ).bind(bool(e.sleep), bool(e.online), now, bool(e.home), bool(e.muted)),
+        `UPDATE device_state SET sleep = COALESCE(?1, sleep), online = COALESCE(?2, online), home = COALESCE(?4, home), muted = COALESCE(?5, muted),
+         mute_reason = CASE WHEN ?6 THEN ?7 ELSE mute_reason END, updated_at = ?3 WHERE id = 1`,
+      ).bind(bool(e.sleep), bool(e.online), now, bool(e.home), bool(e.muted), hasReason ? 1 : 0, hasReason ? cleanNote(e.mute_reason, MUTE_REASON_MAX) : null),
     ];
     // HA was quiet long enough to count as down: record the outage for the stats.
     if (prev?.updated_at && now - prev.updated_at > STATE_STALE_MS) {

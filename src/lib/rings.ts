@@ -34,9 +34,9 @@ export const NOTE_MAX = 140;
 
 /**
  * Cleans her optional note: no control characters, line breaks or invisible
- * direction tricks, whitespace collapsed, at most NOTE_MAX code points. Empty → null.
+ * direction tricks, whitespace collapsed, at most `max` (NOTE_MAX) code points. Empty → null.
  */
-export function cleanNote(raw: unknown): string | null {
+export function cleanNote(raw: unknown, max = NOTE_MAX): string | null {
   if (typeof raw !== "string") return null;
   // Control characters, line/paragraph separators, zero-width spaces and bidi overrides
   // go; the zero-width joiner stays, so emoji like 🏳️‍🌈 survive.
@@ -44,7 +44,7 @@ export function cleanNote(raw: unknown): string | null {
     .replace(/[\p{Cc}\u2028\u2029\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return text ? [...text].slice(0, NOTE_MAX).join("") : null;
+  return text ? [...text].slice(0, max).join("") : null;
 }
 
 export async function requestRing(env: Env, user: User, pattern: Pattern, note: string | null = null): Promise<RingOutcome> {
