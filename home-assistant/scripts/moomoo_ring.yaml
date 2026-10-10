@@ -1,5 +1,5 @@
 # HA script: the ring profiles. Called by the MooMoo package (remote rings and the
-# wake-up medley) and the dashboard tiles. Lives in HA's scripts.yaml; keep this copy in sync.
+# wake-up medley) and the dashboard tiles. Rings the bell in input_select.moomoo_bell unless given a device. Lives in HA's scripts.yaml; keep this copy in sync.
 # Timing follows the firmware's "Ringing" sensor, so retuning needs no other changes.
 
 moomoo_ring:
@@ -18,10 +18,24 @@ moomoo_ring:
           - quiet
           - loud
           - obnoxious
+    device:
+      name: Device
+      description: "Which bell: moomoo (the C6 Zero Mini) or moomoo_dev (the dev board). Defaults to input_select.moomoo_bell."
+      selector:
+        select:
+          options:
+          - moomoo
+          - moomoo_dev
+    ignore_mute:
+      name: Ignore mute
+      description: Ring even while MooMoo is muted. The dashboard tiles set this; remote rings from moomoo.ing never do.
+      default: false
+      selector:
+        boolean: {}
   sequence:
-  - alias: Unless MooMoo is muted
+  - alias: Unless MooMoo is muted (or told to ignore it)
     condition: template
-    value_template: "{{ not is_state('input_boolean.moomoo_mute', 'on') }}"
+    value_template: "{{ (ignore_mute is defined and ignore_mute is sameas true) or not is_state('input_boolean.moomoo_mute', 'on') }}"
   - variables:
       profiles:
         tinkle:
@@ -49,7 +63,13 @@ moomoo_ring:
           accel: 8500
           pause_ms: 20
       p: "{{ profiles[profile] if profile in profiles else profiles['quiet'] }}"
-  - action: esphome.moomoo_ring
+  - variables:
+      # An explicit device wins; otherwise the bell picked in input_select.moomoo_bell.
+      bell: >-
+        {%- set picked = states('input_select.moomoo_bell') -%}
+        {{ device if device is defined and device in ['moomoo', 'moomoo_dev']
+           else picked if picked in ['moomoo', 'moomoo_dev'] else 'moomoo' }}
+  - action: "esphome.{{ bell }}_ring"
     data:
       swings: "{{ p.swings }}"
       amplitude: "{{ p.amplitude }}"
