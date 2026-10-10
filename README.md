@@ -33,7 +33,7 @@ She can add an optional note to a ring, up to 140 characters. It's cleaned serve
 
 Cooldown (10 s, global), rings per hour per friend (12) and the HA answer timeout (45 s) are editable in the Barn office.
 
-HA knows when the bell is actually moving: the firmware's **Ringing** sensor (`binary_sensor.living_room_moomoo_ringing`) is on while the ring, chaos or test-turn script runs. A ring that arrives mid-swing is denied with "The bell is still swinging" instead of being silently dropped by the firmware. A 3-second guard covers the moment between HA calling the bell and the sensor turning on. HA only reports "rung" once the sensor confirms the bell moved; if it doesn't turn on within 3 s, the ring is denied with "The bell didn't move" (reason `no_motion`). Until the sensor exists, HA falls back to assuming each ring takes 10 seconds.
+HA knows when the bell is actually moving: the firmware's **Ringing** sensor (`binary_sensor.moomoo_ringing`, or `binary_sensor.living_room_moomoo_ringing` on the dev board) is on while the ring, chaos or test-turn script runs. A ring that arrives mid-swing is denied with "The bell is still swinging" instead of being silently dropped by the firmware. A 3-second guard covers the moment between HA calling the bell and the sensor turning on. HA only reports "rung" once the sensor confirms the bell moved; if it doesn't turn on within 3 s, the ring is denied with "The bell didn't move" (reason `no_motion`). Until the sensor exists, HA falls back to assuming each ring takes 10 seconds.
 
 ## Reactions
 
@@ -77,7 +77,7 @@ Rings HA denies because Jan is asleep aren't lost. They join a queue (at most `w
 
 ### Global mute 🔇
 
-`input_boolean.moomoo_mute` in HA silences everything: rings from moomoo.ing are denied first thing, before the sleep check, with reason `muted`. That means muted rings aren't queued, and a medley started while muted fails. `script.moomoo_ring` (dashboard tiles) and `script.moomoo_chaos` also stop when it's on. HA includes the mute in its state updates, and the site shows a "🔇 MooMoo is on mute" pill. Put an optional reason in `input_text.moomoo_mute_reason` ("Zoom call until 3", max 100 characters). It's shown under the pill and in the denial message while muted, and hidden once unmuted. HA leaves the text in place, so clear it or overwrite it next time. After 90 minutes on mute, HA sends you a reminder (tagged `moomoo-mute-reminder`) with a 🔔 Unmute button. The reminder clears itself once the bell is unmuted. The ESPHome "Play tuning" button talks to the device directly and isn't covered.
+`input_boolean.moomoo_mute` in HA silences everything: rings from moomoo.ing are denied first thing, before the sleep check, with reason `muted`. That means muted rings aren't queued, and a medley started while muted fails. `script.moomoo_ring` and `script.moomoo_chaos` also stop when it's on, unless called with `ignore_mute: true`. The dashboard tiles pass that, so Jan can still ring the bell by hand while friends can't; the webhook never does. HA includes the mute in its state updates, and the site shows a "🔇 MooMoo is on mute" pill. Put an optional reason in `input_text.moomoo_mute_reason` ("Zoom call until 3", max 100 characters). It's shown under the pill and in the denial message while muted, and hidden once unmuted. HA leaves the text in place, so clear it or overwrite it next time. After 90 minutes on mute, HA sends you a reminder (tagged `moomoo-mute-reminder`) with a 🔔 Unmute button. The reminder clears itself once the bell is unmuted. The ESPHome "Play tuning" button talks to the device directly and isn't covered.
 
 ### Reign of Terror factor
 
@@ -129,7 +129,7 @@ Open the printed invite link on your phone and create a passkey. Then invite the
 2. Copy [`home-assistant/packages/moomoo.yaml`](home-assistant/packages/moomoo.yaml) to `<config>/packages/`.
 3. Add the three entries from [`home-assistant/secrets.example.yaml`](home-assistant/secrets.example.yaml) to `secrets.yaml`: a fresh webhook id, `moomoo_signature` with `HA_INGEST_SECRET`, and `moomoo_ring_check` with `HA_RING_SECRET`.
 4. Restart HA. Open the automation **MooMoo: remote ring**, click the webhook trigger's ⋮ menu and enable the Nabu Casa cloud webhook. Copy that URL into `wrangler secret put HA_WEBHOOK_URL`.
-5. The package expects `script.moomoo_ring` (your profile script), `binary_sensor.living_room_moomoo_bell_at_centre` (read only to tell online from offline) and `input_boolean.awake` (off = asleep).
+5. The package expects `script.moomoo_ring` (your profile script), each bell's "Bell at centre" sensor (read only to tell online from offline) and `input_boolean.awake` (off = asleep). `input_select.moomoo_bell` (created by the package) picks which bell remote rings use: `moomoo` (the C6 Zero Mini) or `moomoo_dev` (the dev board). Scripts called without a `device` follow it too.
 
 The webhook only accepts the four profile names. The maintenance buttons (`Test quarter turn`, `Re-home`, `Play tuning`) and the tuning numbers are not referenced anywhere, so the webhook can't reach them. To add a profile, add it to `script.moomoo_ring`, to `allowed` in the package and to `PATTERNS` in [`src/env.ts`](src/env.ts).
 
@@ -156,7 +156,7 @@ The Worker hashes the exact bytes it receives, rejects timestamps more than ±5 
 
 ### ESPHome firmware
 
-[`esphome/moomoo.yaml`](esphome/moomoo.yaml) is the device config, kept in version control. Secrets stay in ESPHome's own `secrets.yaml` as `!secret` references. Flash it from the ESPHome Device Builder.
+[`esphome/moomoo.yaml`](esphome/moomoo.yaml) is the device config for the bell (an ESP32-C6 Zero Mini), kept in version control. [`esphome/moomoo-dev.yaml`](esphome/moomoo-dev.yaml) is the same firmware for the ESP32-C6-DevKitC dev board, named `moomoo-dev` so its actions (`esphome.moomoo_dev_ring`, …) don't clash. Keep the two in sync. Secrets stay in ESPHome's own `secrets.yaml` as `!secret` references. Flash it from the ESPHome Device Builder.
 
 It exposes two actions to HA:
 - `esphome.moomoo_ring(swings, amplitude, speed, accel, pause_ms)`: a regular ring. HA's `script.moomoo_ring` holds the named profiles.

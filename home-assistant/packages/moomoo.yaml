@@ -9,14 +9,18 @@
 # Add the two secrets from secrets.example.yaml to <config>/secrets.yaml.
 #
 # Depends on script.moomoo_ring ("MooMoo: ring profile"), which holds the ring
-# profiles and calls the device's esphome.moomoo_ring action. A copy lives in
+# profiles and calls the chosen bell's esphome.<bell>_ring action. A copy lives in
 # home-assistant/scripts/ (with script.moomoo_chaos); the real ones are in HA's
 # scripts.yaml.
 #
 # Exposed surface: one webhook that only accepts calls signed by moomoo.ing
 # (moomoo_ring_check in secrets.yaml) and only the profile names below. The
-# maintenance buttons and tuning numbers are never touched;
-# binary_sensor.living_room_moomoo_bell_at_centre is only read to tell whether the device is online.
+# maintenance buttons and tuning numbers are never touched; the bell's
+# "Bell at centre" sensor is only read to tell whether the device is online.
+#
+# Two bells: moomoo (the C6 Zero Mini, entities *.moomoo_*) and moomoo_dev (the
+# dev board, entities *.living_room_moomoo_*). input_select.moomoo_bell picks the
+# one that remote rings, the website's online state and the scripts use.
 
 timer:
   # Bridges the moment between HA calling the bell and the firmware's "Ringing"
@@ -29,6 +33,15 @@ timer:
   moomoo_medley:
     name: MooMoo medley in progress
     duration: "00:10:00"
+
+input_select:
+  # Which bell rings. No initial value, so HA keeps the last choice across restarts.
+  moomoo_bell:
+    name: MooMoo bell
+    icon: mdi:bell-cog
+    options:
+      - moomoo_dev
+      - moomoo
 
 input_boolean:
   # Global mute: no ringing at all, from moomoo.ing, the wake-up medley, the
@@ -87,10 +100,13 @@ automation:
     variables:
       # Must match the profile names in script.moomoo_ring and PATTERNS in src/env.ts.
       allowed: [tinkle, quiet, loud, obnoxious]
-      probe: binary_sensor.living_room_moomoo_bell_at_centre
+      # The bell picked in input_select.moomoo_bell, fixed for this whole run.
+      bell: "{{ states('input_select.moomoo_bell') if states('input_select.moomoo_bell') in ['moomoo', 'moomoo_dev'] else 'moomoo' }}"
+      entity_prefix: "{{ 'living_room_moomoo' if bell == 'moomoo_dev' else 'moomoo' }}"
+      probe: "binary_sensor.{{ entity_prefix }}_bell_at_centre"
       # On while the firmware is moving the bell. Without it (firmware not
       # flashed yet) HA falls back to assuming each ring takes fallback_seconds.
-      ringing: binary_sensor.living_room_moomoo_ringing
+      ringing: "binary_sensor.{{ entity_prefix }}_ringing"
       has_ringing: "{{ ringing in states.binary_sensor | map(attribute='entity_id') | list }}"
       fallback_seconds: 10
       # Jan's phone (HA companion app). Friends' rings notify it with reaction buttons.
@@ -195,6 +211,7 @@ automation:
                     - action: script.moomoo_ring
                       data:
                         profile: "{{ repeat.item }}"
+                        device: "{{ bell }}"
                     - if: "{{ has_ringing }}"
                       then:
                         # Started moving? Then wait until it's done.
@@ -237,6 +254,7 @@ automation:
           - action: script.moomoo_ring
             data:
               profile: "{{ pattern }}"
+              device: "{{ bell }}"
           # Only claim "rung" once the bell has actually started moving.
           - if: "{{ has_ringing }}"
             then:
@@ -390,17 +408,28 @@ automation:
         entity_id: device_tracker.iphone
         from: home
       # Online/offline only; ignore the hall sensor flipping on/off while it swings.
+      # Both bells, since the trigger can't follow input_select.moomoo_bell.
       - trigger: state
-        entity_id: binary_sensor.living_room_moomoo_bell_at_centre
+        entity_id:
+          - binary_sensor.moomoo_bell_at_centre
+          - binary_sensor.living_room_moomoo_bell_at_centre
         to: unavailable
       - trigger: state
-        entity_id: binary_sensor.living_room_moomoo_bell_at_centre
+        entity_id:
+          - binary_sensor.moomoo_bell_at_centre
+          - binary_sensor.living_room_moomoo_bell_at_centre
         from: unavailable
+      - trigger: state
+        entity_id: input_select.moomoo_bell
       # Heartbeat: the backend treats state older than 30 min as unknown.
       - trigger: time_pattern
         minutes: "/10"
       - trigger: homeassistant
         event: start
+    variables:
+      probe: >-
+        {{ 'binary_sensor.living_room_moomoo_bell_at_centre' if is_state('input_select.moomoo_bell', 'moomoo_dev')
+           else 'binary_sensor.moomoo_bell_at_centre' }}
     actions:
       - action: rest_command.moomoo_push
         continue_on_error: true
@@ -415,4 +444,4 @@ automation:
             # Only whether Jan is home, never where he is.
             # null when HA doesn't know yet (e.g. right after a restart): the site keeps the last value.
             home: "{{ is_state('device_tracker.iphone', 'home') if states('device_tracker.iphone') not in ['unknown', 'unavailable'] else none }}"
-            online: "{{ states('binary_sensor.living_room_moomoo_bell_at_centre') in ['on', 'off'] }}"
+            online: "{{ states(probe) in ['on', 'off'] }}"
