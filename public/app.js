@@ -364,6 +364,7 @@ async function bellView() {
               h("span", { class: "when" }, stamp(r.requested_at)),
               h("span", {}, `${PATTERN_ICON[r.pattern] ?? ""} ${r.pattern}`, isAdmin && r.user_name ? h("span", { class: "muted small" }, ` · ${r.user_name}`) : null),
               h("span", { class: "st" }, r.queued ? "queued ⏰" : STATUS_TEXT[r.status]),
+              typeof r.loudness === "number" && h("span", { class: "loud", title: "How loud it was at the bell" }, `📢 ${Math.round(r.loudness)} dB`),
               r.note && h("span", { class: "note" }, `“${r.note}”`),
               r.message && h("span", { class: "msg" }, r.message),
               reactionRow(r),
@@ -706,6 +707,12 @@ function statsCard(s) {
       { class: "tiles" },
       tile("This week", String(s.this_week), s.last_week || s.this_week ? `${trend > 0 ? "▲" : trend < 0 ? "▼" : "="} ${Math.abs(trend)} vs last week` : null),
       tile("Favourite", s.favourite ? `${PATTERN_ICON[s.favourite] ?? ""} ${label(s.favourite)}` : "–"),
+      s.loudest &&
+        tile(
+          "Loudest ring",
+          `📢 ${Math.round(s.loudest.loudness)} dB`,
+          `${PATTERN_ICON[s.loudest.pattern] ?? ""} ${label(s.loudest.pattern)}, ${new Date(s.loudest.at).toLocaleDateString(undefined, { dateStyle: "medium" })}`,
+        ),
       tile("Longest streak", plural(s.longest_streak_days, "day"), s.current_streak_days ? `current: ${plural(s.current_streak_days, "day")}` : "no current streak"),
       tile("Busiest hour", s.busiest_hour == null ? "–" : `${hour(s.busiest_hour)}–${hour((s.busiest_hour + 1) % 24)}`, s.busiest_hour == null ? null : plural(s.busiest_hour_count, "ring")),
       tile(mine ? "Tried while Jan slept" : "Tries while Jan slept", String(s.tried_while_asleep), s.denied_total ? `${s.denied_total} denied by HA in total` : null),

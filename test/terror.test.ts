@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { reignOfTerror, titleFor, type TerrorRing } from "../src/lib/terror";
+import { TERROR, loudnessFactor, reignOfTerror, titleFor, type TerrorRing } from "../src/lib/terror";
 import { call, makeUser } from "./helpers";
 
 // Thursday 2 Oct 2026, 14:00 in Zurich (CEST): daytime.
@@ -22,7 +22,8 @@ describe("reign of terror factor", () => {
 
   it("makes one obnoxious 🍆 an instant Cowbell Moo-narch", () => {
     const t = reignOfTerror([ring({ pattern: "obnoxious", reaction: "eggplant" })], [], NOW);
-    expect(t).toMatchObject({ score: 55, title: "Cowbell Moo-narch", top: "eggplant", points: 12 });
+    expect(t).toMatchObject({ score: 55, title: "Cowbell Moo-narch", top: "eggplant" });
+    expect(t.points).toBeCloseTo(12, 0); // 8 × 1.5, minus an hour of decay
   });
 
   it("scales by loudness and counts night rings extra", () => {
@@ -32,9 +33,28 @@ describe("reign of terror factor", () => {
     expect(score([ring({ requested_at: night })])).toBeGreaterThan(score([ring({ requested_at: day })]));
   });
 
-  it("forgives slowly: points halve every 7 days", () => {
+  it("uses the measured loudness over the profile's guess", () => {
+    // 90 dB is the reference: ×1, whatever the profile.
+    expect(loudnessFactor({ pattern: "tinkle", loudness: 90 })).toBe(1);
+    // ×2 per +10 dB, clamped.
+    expect(loudnessFactor({ pattern: "loud", loudness: 100 })).toBeCloseTo(2, 5);
+    expect(loudnessFactor({ pattern: "loud", loudness: 80 })).toBeCloseTo(0.5, 5);
+    expect(loudnessFactor({ pattern: "loud", loudness: 130 })).toBe(TERROR.loudness.max);
+    expect(loudnessFactor({ pattern: "loud", loudness: 40 })).toBe(TERROR.loudness.min);
+    // Unknown loudness: the profile decides, as before.
+    expect(loudnessFactor({ pattern: "obnoxious", loudness: null })).toBe(1.5);
+    expect(loudnessFactor({ pattern: "tinkle" })).toBe(0.6);
+
+    // A tinkle that measured loud beats an obnoxious ring that measured quiet.
+    expect(score([ring({ pattern: "tinkle", loudness: 100, reaction: "fire" })])).toBeGreaterThan(
+      score([ring({ pattern: "obnoxious", loudness: 80, reaction: "fire" })]),
+    );
+  });
+
+  it("forgives: points halve every 3 days", () => {
+    expect(TERROR.halfLifeDays).toBe(3);
     const fresh = reignOfTerror([ring({ pattern: "obnoxious", reaction: "eggplant" })], [], NOW).points;
-    const old = reignOfTerror([ring({ pattern: "obnoxious", reaction: "eggplant", requested_at: NOW - 3600_000 - 7 * DAY })], [], NOW).points;
+    const old = reignOfTerror([ring({ pattern: "obnoxious", reaction: "eggplant", requested_at: NOW - 3600_000 - 3 * DAY })], [], NOW).points;
     expect(old).toBeCloseTo(fresh / 2, 1);
   });
 
@@ -68,7 +88,7 @@ describe("reign of terror factor", () => {
   it("keeps reactions in charge of a medley ring's base points", () => {
     const t = reignOfTerror([ring({ medley_id: "m4", pattern: "obnoxious", reaction: "eggplant" })], [], NOW);
     // 8 × 1.5 (obnoxious) = 12 base, plus 6 ambush bonus: 🍆 still tops it.
-    expect(t.points).toBeCloseTo(18, 0); // an hour of decay: 17.9
+    expect(t.points).toBeCloseTo(18, 0); // an hour of decay: 17.8
     expect(t.top).toBe("eggplant");
   });
 

@@ -6,11 +6,12 @@
  *    rising with annoyance: ❤️ liked it < 🔥 slightly annoyed < 😂 surprised
  *    < 🍆 interrupted sexy time. Unreacted rings, tries while he slept and
  *    rings the site refused count too.
- * 2. Rings that rang are scaled by how loud they were, and night rings
- *    (22:00-07:00 Zurich) count a bit more.
+ * 2. Rings that rang are scaled by how loud they were: measured by the
+ *    bell's microphone when known (×2 per +10 dB around 90 dB), otherwise
+ *    guessed from the profile. Night rings (22:00-07:00 Zurich) count a bit more.
  *    Rings that played in Jan's wake-up medley are an ambush: ×1.5, plus 25%
  *    per extra ring in the same medley (combo, capped at ×2).
- * 3. Points decay with a 7-day half-life, so she can redeem herself.
+ * 3. Points decay with a 3-day half-life, so she can redeem herself.
  * 4. RTF = 100 × (1 − e^(−points / 15)), capped at 99: climbs fast, never hits 100.
  */
 
@@ -20,11 +21,14 @@ export const TERROR = {
   asleep: 2.5, // HA denied it because Jan was asleep: points for audacity
   refused: 0.3, // the site said no (cooldown spam etc.): points for persistence
   intensity: { tinkle: 0.6, quiet: 0.8, loud: 1, obnoxious: 1.5 } as Record<string, number>,
+  // Measured loudness (dB SPL at the bell) beats the profile guess:
+  // ×1 at ref, doubling every doubleEvery dB, clamped to min..max.
+  loudness: { ref: 90, doubleEvery: 10, min: 0.4, max: 2.5 },
   night: 1.25,
   medleyAmbush: 1.5, // first thing Jan hears when he wakes up
   medleyCombo: 0.25, // per extra ring in the same medley…
   medleyComboMax: 2, // …up to this multiplier
-  halfLifeDays: 7,
+  halfLifeDays: 3,
   scale: 15,
 };
 
@@ -45,6 +49,8 @@ export interface TerrorRing {
   reaction?: string | null;
   /** Set on rings that played (or were queued) in a wake-up medley. */
   medley_id?: string | null;
+  /** dB SPL measured at the bell, when the microphone heard it. */
+  loudness?: number | null;
 }
 
 export interface TerrorStats {
@@ -59,6 +65,15 @@ export interface TerrorStats {
 }
 
 const DAY_MS = 86_400_000;
+
+/** How hard a ring hit: measured loudness if known, else the profile's guess. */
+export function loudnessFactor(r: Pick<TerrorRing, "pattern" | "loudness">): number {
+  if (typeof r.loudness === "number" && Number.isFinite(r.loudness)) {
+    const { ref, doubleEvery, min, max } = TERROR.loudness;
+    return Math.min(max, Math.max(min, 2 ** ((r.loudness - ref) / doubleEvery)));
+  }
+  return TERROR.intensity[r.pattern] ?? 1;
+}
 const hourFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zurich", hour: "2-digit", hourCycle: "h23" });
 const isNight = (t: number) => {
   const h = Number(hourFmt.format(t));
@@ -80,7 +95,7 @@ function points(rings: TerrorRing[], refusedAt: number[], now: number) {
     if (r.reason === "asleep") add("asleep", TERROR.asleep, r.requested_at);
     if (r.status === "rung") {
       const base = r.reaction ? (TERROR.reaction[r.reaction] ?? TERROR.unreacted) : TERROR.unreacted;
-      const p = base * (TERROR.intensity[r.pattern] ?? 1) * (isNight(r.requested_at) ? TERROR.night : 1);
+      const p = base * loudnessFactor(r) * (isNight(r.requested_at) ? TERROR.night : 1);
       add(r.reaction ?? "unreacted", p, r.requested_at);
       // Wake-up ambush: the extra points go to their own category.
       const size = r.medley_id ? medleySize[r.medley_id] : 0;

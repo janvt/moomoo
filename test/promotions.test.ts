@@ -71,7 +71,7 @@ describe("promotion pushes", () => {
 
     // A few hours of decay: just under 55, but not 3 below. No demotion.
     expect(await checkPromotion(env, e.id, DAY + 3 * 3600_000)).toBeNull();
-    // A week later (24ish): clearly a demotion, but it's 3 a.m., so it waits.
+    // Days later (about 18): clearly a demotion, but it's 3 a.m., so it waits.
     const weekLaterNight = NIGHT + 6 * 86_400_000;
     expect(await checkPromotion(env, e.id, weekLaterNight)).toBeNull();
     expect(pushes).toHaveLength(0);

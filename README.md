@@ -21,7 +21,8 @@ Friend's phone ──> moomoo.ing (Worker: static site + /api, D1)
 1. `POST /api/ring {pattern}`. The backend checks the pattern whitelist (`tinkle`, `quiet`, `loud`, `obnoxious`, the profile names of `script.moomoo_ring`), that no ring is pending, the global cooldown, the hourly cap and offline state.
 2. The backend POSTs `{"pattern", "ring_id"}` to `HA_WEBHOOK_URL` and returns `202 {ring}` with status `pending`. If the webhook call fails, the ring becomes `failed`.
 3. The HA automation `MooMoo: remote ring` either runs `script.moomoo_ring` with that profile (which calls the device's `esphome.moomoo_ring` action) or denies with a reason, then calls `rest_command.moomoo_push` with `{type: "ring_result", ring_id, status, message}`.
-4. The frontend polls `GET /api/rings/:id` until the ring is no longer pending. If HA hasn't answered after `ring_timeout_seconds` (45 s), the ring becomes `lost`.
+4. Once the bell has stopped, HA sends `{type: "ring_loudness", ring_id, loudness}`: the loudest second of the ring in dB SPL, from the firmware's INMP441 microphone (`sensor.moomoo_last_ring_loudness`). It's stored in `rings.loudness`, shown in the history (📢 87 dB) and the stats ("Loudest ring"), and feeds the Reign of Terror factor. Medley rings carry it in `medley_progress` instead. The dev board has no microphone, so its rings just have none.
+5. The frontend polls `GET /api/rings/:id` until the ring is no longer pending. If HA hasn't answered after `ring_timeout_seconds` (45 s), the ring becomes `lost`.
 
 An HA webhook trigger always answers `200` with an empty body, so the verdict has to come back asynchronously. That is why HA calls back instead of replying in the webhook response.
 
@@ -84,9 +85,9 @@ Rings HA denies because Jan is asleep aren't lost. They join a queue (at most `w
 A 0–99 score per friend on the stats card, in [`src/lib/terror.ts`](src/lib/terror.ts):
 
 - **Points per event.** Jan's reaction is the main signal: ❤️ 0.5, unreacted 1, 🔥 2, 😂 3.5, 🍆 8. A try while he slept earns 2.5, and a ring the site refused earns 0.3.
-- **Multipliers on rings that rang.** By profile: tinkle ×0.6, quiet ×0.8, loud ×1, obnoxious ×1.5. Night rings (22:00–07:00 Zurich) get an extra ×1.25.
+- **Multipliers on rings that rang.** By measured loudness when the bell's microphone heard the ring: ×1 at 90 dB, doubling every +10 dB, clamped to ×0.4–×2.5. Otherwise by profile: tinkle ×0.6, quiet ×0.8, loud ×1, obnoxious ×1.5. Night rings (22:00–07:00 Zurich) get an extra ×1.25.
 - **Wake-up ambush.** A ring that plays in the wake-up medley counts ×1.5, plus 25% per extra ring in the same medley (combo capped at ×2). The bonus is its own category ("mostly wake-up ambushes ⏰"), while the reaction keeps the base points.
-- **Decay.** Points have a 7-day half-life.
+- **Decay.** Points have a 3-day half-life.
 - **Score.** `100 × (1 − e^(−points/15))`, capped at 99. One obnoxious 🍆 alone makes a 👑 Cowbell Moo-narch.
 - **Titles.** 🐄 Moo-dest Grazer, 🐮 Udder Mischief-Maker, 🤠 Cattle-ist of Chaos, 👑 Cowbell Moo-narch, 🔥 Bovine Reign of Terror, 🌋 Udderly Unhinged.
 

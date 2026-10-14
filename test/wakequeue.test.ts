@@ -104,8 +104,10 @@ describe("wake-up medley", () => {
     await haPush({ type: "medley_progress", medley_id: medleyId, index: 0 });
     expect(await row(a)).toMatchObject({ status: "rung", queued: null, message: "Played in the wake-up medley ⏰", reason: "asleep" });
     expect((await row(b)).status).toBe("denied");
-    await haPush({ type: "medley_progress", medley_id: medleyId, index: 1 });
-    expect((await row(b)).status).toBe("rung");
+    // The second one comes with the bell's measured loudness.
+    await haPush({ type: "medley_progress", medley_id: medleyId, index: 1, loudness: 95.24 });
+    expect(await row(b)).toMatchObject({ status: "rung", loudness: 95.2 });
+    expect((await row(a)).loudness).toBeNull();
     // One push per played ring…
     expect(pushes.filter((t) => t.startsWith("medley"))).toHaveLength(2);
     // …and her title climbed with it (the ambush points lift her to Cattle-ist of Chaos).
@@ -113,7 +115,7 @@ describe("wake-up medley", () => {
 
     // The tries still count as tries while Jan slept.
     const stats: any = await (await call(elly.cookie, "GET", "/api/stats")).json();
-    expect(stats).toMatchObject({ tried_while_asleep: 2, total_rung: 2 });
+    expect(stats).toMatchObject({ tried_while_asleep: 2, total_rung: 2, loudest: { loudness: 95.2, pattern: "loud" } });
   });
 
   it("fails the queued rings when HA denies the medley", async () => {

@@ -108,6 +108,9 @@ automation:
       # flashed yet) HA falls back to assuming each ring takes fallback_seconds.
       ringing: "binary_sensor.{{ entity_prefix }}_ringing"
       has_ringing: "{{ ringing in states.binary_sensor | map(attribute='entity_id') | list }}"
+      # The firmware's microphone: the loudest second of each ring, published when
+      # "Ringing" turns off. Missing on the dev board; rings then report no loudness.
+      loudness_sensor: "sensor.{{ entity_prefix }}_last_ring_loudness"
       fallback_seconds: 10
       # Jan's phone (HA companion app). Friends' rings notify it with reaction buttons.
       notify_action: notify.mobile_app_schmatzphone
@@ -208,6 +211,7 @@ automation:
                     # Defined out here so the branches below can update it.
                     - variables:
                         moved: true
+                        started: "{{ now().timestamp() }}"
                     - action: script.moomoo_ring
                       data:
                         profile: "{{ repeat.item }}"
@@ -223,6 +227,12 @@ automation:
                         - wait_template: "{{ not is_state(ringing, 'on') }}"
                           timeout: "00:01:00"
                           continue_on_timeout: true
+                        # The firmware publishes the loudness right after "Ringing" turns off.
+                        - wait_template: >-
+                            {{ states[loudness_sensor] is not none
+                               and as_timestamp(states[loudness_sensor].last_reported, 0) >= started | float(0) }}
+                          timeout: "00:00:05"
+                          continue_on_timeout: true
                       else:
                         - delay:
                             seconds: "{{ fallback_seconds }}"
@@ -237,6 +247,12 @@ automation:
                               type: medley_progress
                               medley_id: "{{ ring_id }}"
                               index: "{{ repeat.index - 1 }}"
+                              loudness: >-
+                                {{ states(loudness_sensor) | float | round(1)
+                                   if has_ringing and states[loudness_sensor] is not none
+                                      and as_timestamp(states[loudness_sensor].last_reported, 0) >= started | float(0)
+                                      and states(loudness_sensor) | is_number
+                                   else none }}
                     - delay:
                         seconds: 1
               - action: timer.cancel
@@ -274,6 +290,8 @@ automation:
                         reason: no_motion
                         message: "{{ messages.no_motion }}"
                   - stop: "The bell didn't move"
+          - variables:
+              started: "{{ now().timestamp() }}"
           - action: rest_command.moomoo_push
             continue_on_error: true
             data:
@@ -307,6 +325,28 @@ automation:
                         title: "😂"
                       - action: "MOOMOO_REACT|eggplant|{{ ring_id }}"
                         title: "🍆"
+          # Once the bell has stopped, report how loud the ring was (it feeds the
+          # Reign of Terror factor). Skipped without the sensor or a fresh reading.
+          - if: "{{ has_ringing }}"
+            then:
+              - wait_template: "{{ not is_state(ringing, 'on') }}"
+                timeout: "00:01:00"
+                continue_on_timeout: true
+              - wait_template: >-
+                  {{ states[loudness_sensor] is not none
+                     and as_timestamp(states[loudness_sensor].last_reported, 0) >= started | float(0) }}
+                timeout: "00:00:05"
+                continue_on_timeout: true
+              - if: "{{ wait.completed and states(loudness_sensor) | is_number }}"
+                then:
+                  - action: rest_command.moomoo_push
+                    continue_on_error: true
+                    data:
+                      ts: "{{ now().timestamp() | int }}"
+                      event:
+                        type: ring_loudness
+                        ring_id: "{{ ring_id }}"
+                        loudness: "{{ states(loudness_sensor) | float | round(1) }}"
 
   - id: moomoo_reaction
     alias: "MooMoo: reaction"

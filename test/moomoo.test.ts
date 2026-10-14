@@ -124,6 +124,25 @@ describe("ringing", () => {
     expect(again.ring.status).toBe("denied");
   });
 
+  it("records how loud a ring was, only for rings that rang", async () => {
+    const { cookie } = await makeUser("f-loud");
+    const { ring }: any = await (await call(cookie, "POST", "/api/ring", { pattern: "loud" })).json();
+    // Not rung yet: nothing to measure.
+    const early: any = await (await haPush({ type: "ring_loudness", ring_id: ring.id, loudness: 91.2 })).json();
+    expect(early.applied).toBe(false);
+
+    await haPush({ type: "ring_result", ring_id: ring.id, status: "rung" });
+    const ok: any = await (await haPush({ type: "ring_loudness", ring_id: ring.id, loudness: 93.46 })).json();
+    expect(ok.applied).toBe(true);
+    const after: any = await (await call(cookie, "GET", `/api/rings/${ring.id}`)).json();
+    expect(after.ring.loudness).toBe(93.5);
+
+    // Garbage is refused.
+    for (const loudness of ["loud", -5, 500, null]) {
+      expect((await haPush({ type: "ring_loudness", ring_id: ring.id, loudness })).status).toBe(400);
+    }
+  });
+
   it("marks the ring failed when the webhook call fails", async () => {
     const { cookie } = await makeUser("f-fail");
     haStatus = 500;

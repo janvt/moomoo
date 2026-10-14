@@ -16,7 +16,11 @@ const MUTE_REASON_MAX = 100;
 export const ha = new Hono<AppEnv>();
 
 type StateEvent = { type: "state"; sleep?: unknown; home?: unknown; muted?: unknown; mute_reason?: unknown; online?: unknown };
-type MedleyProgressEvent = { type: "medley_progress"; medley_id?: unknown; index?: unknown };
+type MedleyProgressEvent = { type: "medley_progress"; medley_id?: unknown; index?: unknown; loudness?: unknown };
+type RingLoudnessEvent = { type: "ring_loudness"; ring_id?: unknown; loudness?: unknown };
+
+/** dB SPL from the bell's microphone, or null when absent or implausible. */
+const loudnessOf = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 200 ? Math.round(v * 10) / 10 : null);
 type ReactionEvent = { type: "reaction"; ring_id?: unknown; reaction?: unknown };
 type RingResultEvent = { type: "ring_result"; ring_id?: unknown; status?: unknown; message?: unknown; reason?: unknown };
 
@@ -44,7 +48,7 @@ ha.post("/events", async (c) => {
     .run();
   if (fresh.meta.changes !== 1) return c.json({ error: "replay" }, 409);
 
-  let event: StateEvent | RingResultEvent | ReactionEvent | MedleyProgressEvent;
+  let event: StateEvent | RingResultEvent | ReactionEvent | MedleyProgressEvent | RingLoudnessEvent;
   try {
     event = JSON.parse(new TextDecoder().decode(raw));
   } catch {
@@ -97,11 +101,26 @@ ha.post("/events", async (c) => {
     if (typeof e.medley_id !== "string" || !Number.isInteger(e.index) || (e.index as number) < 0 || (e.index as number) > 50) {
       return c.json({ error: "bad_event" }, 400);
     }
-    const applied = await medleyProgress(c.env, e.medley_id, e.index as number);
+    const applied = await medleyProgress(c.env, e.medley_id, e.index as number, loudnessOf(e.loudness));
     if (applied) {
       const owner = await c.env.DB.prepare("SELECT user_id FROM rings WHERE medley_id = ? ORDER BY requested_at LIMIT 1 OFFSET ?")
         .bind(e.medley_id, e.index)
         .first<{ user_id: string }>();
+      if (owner) c.executionCtx.waitUntil(afterActivity(c.env, owner.user_id));
+    }
+    return c.json({ ok: true, applied });
+  }
+
+  // The bell has stopped: how loud the ring was, from the bell's microphone.
+  // Arrives after its ring_result, so it only fills in rings that rang.
+  if (event?.type === "ring_loudness") {
+    const e = event as RingLoudnessEvent;
+    const loudness = loudnessOf(e.loudness);
+    if (typeof e.ring_id !== "string" || loudness === null) return c.json({ error: "bad_event" }, 400);
+    const res = await c.env.DB.prepare("UPDATE rings SET loudness = ? WHERE id = ? AND status = 'rung'").bind(loudness, e.ring_id).run();
+    const applied = res.meta.changes === 1;
+    if (applied) {
+      const owner = await c.env.DB.prepare("SELECT user_id FROM rings WHERE id = ?").bind(e.ring_id).first<{ user_id: string }>();
       if (owner) c.executionCtx.waitUntil(afterActivity(c.env, owner.user_id));
     }
     return c.json({ ok: true, applied });
