@@ -164,7 +164,7 @@ microphone:
     adc_type: external
     i2s_din_pin: GPIO17     # SD (RX pin)
     channel: left
-    sample_rate: 16000
+    sample_rate: 8000        # experiment: halves the bit clock (was 16000)
     bits_per_sample: 32bit
     # We remove DC ourselves, together with the low-frequency filter below.
     correct_dc_offset: false
@@ -185,7 +185,7 @@ microphone:
           static double sum_f = 0, sum_raw = 0;
           static uint32_t n = 0, zc = 0, last_ms = 0;
           if (!ready) {
-            const float w = 2.0f * (float) M_PI * 200.0f / 16000.0f;
+            const float w = 2.0f * (float) M_PI * 200.0f / 8000.0f;  // must match sample_rate
             const float c = cosf(w), sn = sinf(w);
             const float q[2] = {0.5411961f, 1.3065630f};  // Butterworth, 4th order
             for (int k = 0; k < 2; k++) {
