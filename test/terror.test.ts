@@ -55,7 +55,7 @@ describe("reign of terror factor", () => {
     expect(TERROR.halfLifeDays).toBe(3);
     const fresh = reignOfTerror([ring({ pattern: "obnoxious", reaction: "eggplant" })], [], NOW).points;
     const old = reignOfTerror([ring({ pattern: "obnoxious", reaction: "eggplant", requested_at: NOW - 3600_000 - 3 * DAY })], [], NOW).points;
-    expect(old).toBeCloseTo(fresh / 2, 1);
+    expect(Math.abs(old * 2 - fresh)).toBeLessThan(0.2); // both rounded to 0.1
   });
 
   it("counts tries while Jan slept and cooldown spam, but not other denials", () => {
