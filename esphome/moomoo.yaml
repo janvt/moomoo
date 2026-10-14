@@ -239,7 +239,7 @@ number:
     min_value: 50
     max_value: 140
     step: 0.1
-    initial_value: 120
+    initial_value: 84
     optimistic: true
     restore_value: true
 
