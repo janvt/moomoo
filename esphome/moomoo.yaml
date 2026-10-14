@@ -173,6 +173,10 @@ sensor:
     passive: false
     microphone:
       microphone: mic
+      # Explicit: the source's gain is applied before the 16-bit conversion
+      # and saturates. Readings sat exactly 36 dB (x64, the max gain) high
+      # and clipped at ~84 dB SPL, so pin it to 1.
+      gain_factor: 1
     measurement_duration: 1s
     # dBFS (decibels relative to full scale) + mic_offset = approx dB SPL
     # (sound pressure level). Datasheet: -26 dBFS at 94 dB SPL, so 120;
@@ -239,7 +243,7 @@ number:
     min_value: 50
     max_value: 140
     step: 0.1
-    initial_value: 84
+    initial_value: 120
     optimistic: true
     restore_value: true
 
