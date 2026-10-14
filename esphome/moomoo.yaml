@@ -164,7 +164,10 @@ microphone:
     adc_type: external
     i2s_din_pin: GPIO17     # SD (RX pin)
     channel: left
-    sample_rate: 8000        # experiment: halves the bit clock (was 16000)
+    # 8 kHz, not 16: at the 1.024 MHz bit clock some SD bits were sampled at the
+    # wrong moment (15 dB of hiss). 512 kHz is clean, and 4 kHz bandwidth is
+    # plenty for ring loudness.
+    sample_rate: 8000
     bits_per_sample: 32bit
     # We remove DC ourselves, together with the low-frequency filter below.
     correct_dc_offset: false
@@ -229,8 +232,8 @@ microphone:
             id(mic_rms_dbfs) = rms_db;
             id(mic_peak_dbfs) = peak_db;
             id(mic_fresh) = true;
-            // DIAGNOSTIC: unfiltered level and zero crossings (100/s = 50 Hz hum).
-            ESP_LOGD("mic", "filtered rms %.1f / peak %.1f dBFS | unfiltered rms %.1f dBFS, %u zero crossings/s",
+            // Diagnostics at verbose level: unfiltered level and zero crossings.
+            ESP_LOGV("mic", "filtered rms %.1f / peak %.1f dBFS | unfiltered rms %.1f dBFS, %u zero crossings/s",
                      rms_db, peak_db, raw_db, (unsigned) zc);
             sum_f = 0; sum_raw = 0; pk = 0; n = 0; zc = 0;
           }
