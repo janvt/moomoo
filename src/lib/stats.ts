@@ -31,8 +31,9 @@ export interface RingStats {
   total_rung: number;
   by_pattern: Record<string, number>;
   favourite: string | null;
-  /** Loudest ring the bell's microphone measured (dB SPL), if any. */
+  /** Loudest and quietest rings the bell's microphone measured (dB SPL), if any. */
   loudest: { loudness: number; pattern: string; at: number } | null;
+  quietest: { loudness: number; pattern: string; at: number } | null;
   this_week: number;
   last_week: number;
   longest_streak_days: number;
@@ -102,13 +103,8 @@ export async function ringStats(env: Env, userId: string | null, now = Date.now(
     total_rung: rung.length,
     by_pattern,
     favourite: top && top[1] > 0 ? top[0] : null,
-    loudest: rung.reduce<RingStats["loudest"]>(
-      (best, r) =>
-        typeof r.loudness === "number" && (!best || r.loudness > best.loudness)
-          ? { loudness: Math.round(r.loudness * 10) / 10, pattern: r.pattern, at: r.requested_at }
-          : best,
-      null,
-    ),
+    loudest: extremeRing(rung, (a, b) => a > b),
+    quietest: extremeRing(rung, (a, b) => a < b),
     this_week: rung.filter((r) => r.requested_at > now - 7 * DAY_MS).length,
     last_week: rung.filter((r) => r.requested_at <= now - 7 * DAY_MS && r.requested_at > now - 14 * DAY_MS).length,
     longest_streak_days: longest,
@@ -129,6 +125,17 @@ export async function ringStats(env: Env, userId: string | null, now = Date.now(
       now,
     ),
   };
+}
+
+/** The measured ring that wins `better` (louder or quieter), if any. */
+function extremeRing(rings: RingFact[], better: (a: number, b: number) => boolean): RingStats["loudest"] {
+  let best: RingStats["loudest"] = null;
+  for (const r of rings) {
+    if (typeof r.loudness === "number" && (!best || better(r.loudness, best.loudness))) {
+      best = { loudness: Math.round(r.loudness * 10) / 10, pattern: r.pattern, at: r.requested_at };
+    }
+  }
+  return best;
 }
 
 /** Jan's reactions to friends' rings that rang. */
