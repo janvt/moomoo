@@ -64,10 +64,10 @@ describe("achievement definitions", () => {
     expect(has("thunder_cow", ctx({ rings: [at(0, 100)] }))).toBe(true);
     expect(has("overload", ctx({ rings: [at(0, 108)] }))).toBe(true);
 
-    // Crescendo: three in a row, each louder; an unmeasured ring in between doesn't break it.
-    expect(has("crescendo", ctx({ rings: [at(0, 80), at(1, 85), at(2, null), at(3, 90)] }))).toBe(true);
-    expect(has("crescendo", ctx({ rings: [at(0, 80), at(1, 85), at(2, 84), at(3, 90)] }))).toBe(false);
-    expect(progress("crescendo", ctx({ rings: [at(0, 80), at(1, 85), at(2, 84)] }))).toEqual([2, 3]);
+    // Rising tide: three in a row, each louder; an unmeasured ring in between doesn't break it.
+    expect(has("rising_tide", ctx({ rings: [at(0, 80), at(1, 85), at(2, null), at(3, 90)] }))).toBe(true);
+    expect(has("rising_tide", ctx({ rings: [at(0, 80), at(1, 85), at(2, 84), at(3, 90)] }))).toBe(false);
+    expect(progress("rising_tide", ctx({ rings: [at(0, 80), at(1, 85), at(2, 84)] }))).toEqual([2, 3]);
 
     expect(has("alpine_echo", ctx({ rings: [0, 1, 2, 3, 4].map((i) => at(i, 96)) }))).toBe(true);
     expect(has("alpine_echo", ctx({ rings: [0, 1, 2, 3, 4].map((i) => at(i, i === 2 ? 90 : 96)) }))).toBe(false);

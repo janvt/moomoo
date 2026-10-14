@@ -249,9 +249,9 @@ export const ACHIEVEMENTS: Achievement[] = [
   // Loud: silver.
   { id: "tractor_pull", emoji: "🚜", name: "Tractor Pull", description: `Ring over ${LOUD.tractor} dB. Louder than a passing tractor.`, tier: "silver", check: (c) => loudest(c) >= LOUD.tractor },
   {
-    id: "crescendo",
+    id: "rising_tide",
     emoji: "📈",
-    name: "Crescendo",
+    name: "Rising Tide",
     description: "Three rings in a row, each louder than the last.",
     tier: "silver",
     ...atLeast(3, (c) => longestRun(c, (prev, cur) => prev === undefined || cur > prev)),
