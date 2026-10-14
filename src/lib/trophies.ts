@@ -9,7 +9,7 @@ import { reignOfTerror } from "./terror";
 export async function achievementContext(env: Env, userId: string, now = Date.now()): Promise<AchievementContext> {
   const [{ results: rings }, { results: refusals }, { results: events }, user, devices] = await Promise.all([
     env.DB.prepare(
-      "SELECT pattern, status, reason, requested_at, resolved_at, reaction, reacted_at, note, medley_id FROM rings WHERE user_id = ? ORDER BY requested_at",
+      "SELECT pattern, status, reason, requested_at, resolved_at, reaction, reacted_at, note, medley_id, loudness FROM rings WHERE user_id = ? ORDER BY requested_at",
     )
       .bind(userId)
       .all<AchRing>(),

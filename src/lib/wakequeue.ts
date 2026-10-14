@@ -52,16 +52,16 @@ export async function maybePlayWakeQueue(env: Env): Promise<string | null> {
  * HA just played ring `index` of a medley: mark that ring as rung now and tell
  * whoever queued it.
  */
-export async function medleyProgress(env: Env, medleyId: string, index: number): Promise<boolean> {
+export async function medleyProgress(env: Env, medleyId: string, index: number, loudness: number | null = null): Promise<boolean> {
   const { results } = await env.DB.prepare("SELECT id, user_id, pattern FROM rings WHERE medley_id = ? ORDER BY requested_at")
     .bind(medleyId)
     .all<{ id: string; user_id: string; pattern: string }>();
   const ring = results[index];
   if (!ring) return false;
   const res = await env.DB.prepare(
-    "UPDATE rings SET status = 'rung', queued = NULL, resolved_at = ?, message = 'Played in the wake-up medley ⏰' WHERE id = ? AND queued = 1",
+    "UPDATE rings SET status = 'rung', queued = NULL, resolved_at = ?, loudness = ?, message = 'Played in the wake-up medley ⏰' WHERE id = ? AND queued = 1",
   )
-    .bind(Date.now(), ring.id)
+    .bind(Date.now(), loudness, ring.id)
     .run();
   if (res.meta.changes !== 1) return false;
   const label = PATTERNS[ring.pattern as Pattern]?.label.toLowerCase() ?? ring.pattern;

@@ -31,7 +31,7 @@ export async function checkPromotion(env: Env, userId: string, now = Date.now())
   if (user?.role !== "friend") return null;
 
   const [{ results: rings }, { results: refusals }] = await Promise.all([
-    env.DB.prepare("SELECT pattern, status, reason, requested_at, reaction, medley_id FROM rings WHERE user_id = ?").bind(userId).all<TerrorRing>(),
+    env.DB.prepare("SELECT pattern, status, reason, requested_at, reaction, medley_id, loudness FROM rings WHERE user_id = ?").bind(userId).all<TerrorRing>(),
     env.DB.prepare("SELECT created_at FROM audit_log WHERE action = 'ring.refused' AND actor_id = ?").bind(userId).all<{ created_at: number }>(),
   ]);
   const { score } = reignOfTerror(rings, refusals.map((r) => r.created_at), now);

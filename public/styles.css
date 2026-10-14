@@ -156,6 +156,7 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; colo
 .admin-list li { flex-direction: column; align-items: stretch; gap: 8px; }
 .history .when, .audit .when { color: var(--muted); font-size: 0.85rem; min-width: 9em; }
 .history .st { margin-left: auto; font-size: 0.85rem; }
+.history .loud { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
 .history .msg { flex-basis: 100%; color: var(--muted); font-size: 0.85rem; }
 .ring-rung .st { color: var(--ok); }
 .ring-denied .st, .ring-failed .st, .ring-lost .st { color: var(--red); }

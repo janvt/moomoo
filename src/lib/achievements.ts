@@ -17,6 +17,7 @@ export interface AchRing {
   reacted_at: number | null;
   note: string | null;
   medley_id: string | null;
+  loudness?: number | null;
 }
 
 export interface AchievementContext {
