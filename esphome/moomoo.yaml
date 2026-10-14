@@ -236,7 +236,7 @@ number:
     icon: mdi:tune-vertical
     entity_category: config
     unit_of_measurement: dB
-    min_value: 100
+    min_value: 50
     max_value: 140
     step: 0.1
     initial_value: 120
