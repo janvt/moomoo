@@ -6,6 +6,7 @@ import { afterActivity } from "../lib/activity";
 import { ringStats } from "../lib/stats";
 import { trophyBarn } from "../lib/trophies";
 import { maybePlayWakeQueue } from "../lib/wakequeue";
+import { RHYTHM, parseTaps } from "../lib/rhythm";
 
 export const api = new Hono<AppEnv>();
 
@@ -58,6 +59,22 @@ api.post("/ring", async (c) => {
   if (!isPattern(body.pattern)) return c.json({ error: "bad_pattern", message: "The cow doesn't know that one." }, 400);
   const out = await requestRing(c.env, c.get("user"), body.pattern, cleanNote(body.note));
   // Any attempt counts: refusals, notes and failures feed achievements too.
+  c.executionCtx.waitUntil(afterActivity(c.env, c.get("user").id));
+  if (!out.ok) {
+    if (out.retry_after) c.header("Retry-After", String(out.retry_after));
+    return c.json({ error: out.error, message: out.message, retry_after: out.retry_after }, out.status);
+  }
+  return c.json({ ring: out.ring }, 202);
+});
+
+/** Her tap rhythm: [{t, d}] taps (ms since the first, ms held), up to 40 within 15 s. */
+api.post("/ring/rhythm", async (c) => {
+  const body = await c.req.json<{ taps?: unknown; note?: unknown }>().catch(() => ({}) as never);
+  const taps = parseTaps(body.taps);
+  if (!taps) {
+    return c.json({ error: "bad_rhythm", message: `The cow needs 2 to ${RHYTHM.maxHits} taps within ${RHYTHM.maxSpanMs / 1000} seconds.` }, 400);
+  }
+  const out = await requestRing(c.env, c.get("user"), "rhythm", cleanNote(body.note), taps);
   c.executionCtx.waitUntil(afterActivity(c.env, c.get("user").id));
   if (!out.ok) {
     if (out.retry_after) c.header("Retry-After", String(out.retry_after));

@@ -8,6 +8,13 @@ substitutions:
   # Longest ring the ring script accepts (its own estimate). Kept below the cap
   # so a legitimate ring never trips the watchdog.
   ring_max_ms: "50000"
+  # Tap rhythms (moomoo.ing's tap pad). The Worker mirrors these in
+  # src/lib/rhythm.ts to time the hits; keep them in sync.
+  rhythm_speed: "1200"
+  rhythm_accel: "8000"
+  rhythm_amp_min: "15"
+  rhythm_amp_max: "70"
+  rhythm_max_hits: "40"
 
 esphome:
   name: ${name}
@@ -43,8 +50,11 @@ api:
         # ring and chaos both drive the stepper; never run them at once.
         - if:
             condition:
-              not:
-                script.is_running: chaos
+              and:
+                - not:
+                    script.is_running: chaos
+                - not:
+                    script.is_running: rhythm
             then:
               - script.execute:
                   id: ring
@@ -63,13 +73,37 @@ api:
       then:
         - if:
             condition:
-              not:
-                script.is_running: ring
+              and:
+                - not:
+                    script.is_running: ring
+                - not:
+                    script.is_running: rhythm
             then:
               - script.execute:
                   id: chaos
                   duration_ms: !lambda return duration_ms;
                   max_amplitude: !lambda return max_amplitude;
+
+    # Tap rhythm: one swing per hit, alternating sides. amps[i] is how far
+    # (steps) hit i swings out, gaps[i] how long (ms) to wait at the turn before
+    # swinging into the next hit. Called as esphome.moomoo_rhythm.
+    - action: rhythm
+      variables:
+        amps: int[]
+        gaps: int[]
+      then:
+        - if:
+            condition:
+              and:
+                - not:
+                    script.is_running: ring
+                - not:
+                    script.is_running: chaos
+            then:
+              - script.execute:
+                  id: rhythm
+                  amps: !lambda return amps;
+                  gaps: !lambda return gaps;
 
 ota:
   - platform: esphome
@@ -135,7 +169,7 @@ binary_sensor:
     id: ringing
     name: "Ringing"
     icon: mdi:bell-ring
-    lambda: return id(ring).is_running() || id(chaos).is_running() || id(test_turn).is_running();
+    lambda: return id(ring).is_running() || id(chaos).is_running() || id(test_turn).is_running() || id(rhythm).is_running();
     # Track the loudest moment of each ring for "Last ring loudness".
     on_press:
       - lambda: id(ring_loudest) = -1000;
@@ -316,6 +350,13 @@ globals:
 # The ring script's estimate of how long the ring it was just called with takes.
   - id: ring_est_ms
     type: uint32_t
+    initial_value: '0'
+# The tap rhythm being played: hit count after clamping, and the next hit.
+  - id: rhythm_n
+    type: int
+    initial_value: '0'
+  - id: rhythm_i
+    type: int
     initial_value: '0'
 
 # Tuning sliders: dial in a profile live, play it with "Play tuning",
@@ -508,6 +549,7 @@ script:
       - script.stop: ring
       - script.stop: chaos
       - script.stop: test_turn
+      - script.stop: rhythm
       - lambda: id(bell).set_target(id(bell).current_position);
       # Last on purpose: home turns the driver off, and that stops this script.
       # The bell's position is unknown after an abort; home re-zeroes it once limp.
@@ -626,6 +668,80 @@ script:
                       condition:
                         lambda: return id(bell).has_reached_target();
                   - delay: !lambda return (uint32_t) pause_ms;
+            - stepper.set_target:
+                id: bell
+                target: 0
+            - wait_until:
+                condition:
+                  lambda: return id(bell).has_reached_target();
+            - delay: 300ms
+            - switch.turn_off: driver_enable
+
+  # Tap rhythm: hit i swings out to amps[i] on alternating sides, waits
+  # gaps[i] ms at the turn, then swings into the next hit. The clapper strikes
+  # as the bell reverses, so a hit lands roughly when the swing arrives; the
+  # Worker subtracts the travel time from the gaps to keep her timing.
+  # Amplitudes, hit count, gaps and total length are clamped here, whatever HA sends.
+  - id: rhythm
+    mode: single
+    parameters:
+      amps: int[]
+      gaps: int[]
+    then:
+      - lambda: |-
+          const int n = std::min<int>(std::min(amps.size(), gaps.size()), ${rhythm_max_hits});
+          const float v = ${rhythm_speed}, a = ${rhythm_accel};
+          auto move_s = [&](float d) {
+            const float d_full = v * v / a;
+            return d >= d_full ? d / v + v / a : 2.0f * sqrtf(d / a);
+          };
+          auto amp = [&](int i) { return (float) std::clamp<int>(amps[i], ${rhythm_amp_min}, ${rhythm_amp_max}); };
+          float t = 0.35f;  // the 50 + 300 ms settles
+          for (int i = 0; i < n; i++) {
+            t += move_s(i == 0 ? amp(0) : amp(i - 1) + amp(i));
+            t += std::clamp<int>(gaps[i], 0, 3000) / 1000.0f;
+          }
+          if (n > 0) t += move_s(amp(n - 1));  // back to centre
+          id(ring_est_ms) = (uint32_t) (t * 1000.0f);
+          id(rhythm_n) = n;
+          id(rhythm_i) = 0;
+      - if:
+          condition:
+            lambda: return id(rhythm_n) == 0 || id(ring_est_ms) > ${ring_max_ms};
+          then:
+            - logger.log:
+                level: WARN
+                format: "Rhythm rejected: %d hits, ~%u ms (limit %d ms)."
+                args:
+                  - id(rhythm_n)
+                  - (unsigned) id(ring_est_ms)
+                  - ${ring_max_ms}
+          else:
+            - stepper.set_speed:
+                id: bell
+                speed: ${rhythm_speed} steps/s
+            - stepper.set_acceleration:
+                id: bell
+                acceleration: ${rhythm_accel} steps/s^2
+            - stepper.set_deceleration:
+                id: bell
+                deceleration: ${rhythm_accel} steps/s^2
+            - switch.turn_on: driver_enable
+            - delay: 50ms
+            - while:
+                condition:
+                  lambda: return id(rhythm_i) < id(rhythm_n);
+                then:
+                  - stepper.set_target:
+                      id: bell
+                      target: !lambda |-
+                        const int i = id(rhythm_i);
+                        return (i % 2 ? -1 : 1) * std::clamp<int>(amps[i], ${rhythm_amp_min}, ${rhythm_amp_max});
+                  - wait_until:
+                      condition:
+                        lambda: return id(bell).has_reached_target();
+                  - delay: !lambda return (uint32_t) std::clamp<int>(gaps[id(rhythm_i)], 0, 3000);
+                  - lambda: id(rhythm_i) += 1;
             - stepper.set_target:
                 id: bell
                 target: 0

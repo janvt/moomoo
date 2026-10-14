@@ -247,3 +247,27 @@ footer p { margin: 0 0 4px; }
 .recent-rosettes { list-style: none; padding: 0; margin: 0 0 6px; }
 .recent-rosettes li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
 .badge.secret:not(.got) { border-style: dashed; }
+
+/* Tap rhythm */
+.rhythm { margin-top: 12px; }
+.tap-pad {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  width: 100%; min-height: 150px; margin-top: 10px;
+  border: 2px dashed color-mix(in srgb, var(--bell) 70%, var(--line)); border-radius: var(--radius);
+  background: var(--snow); color: var(--ink); font: inherit; font-size: 1.6rem; font-weight: 800; letter-spacing: 0.2em;
+  cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none;
+  transition: transform 0.06s, background 0.06s;
+}
+.tap-pad .small { font-size: 0.75rem; font-weight: 400; letter-spacing: normal; color: var(--muted); }
+.tap-pad.down { transform: scale(0.97); background: color-mix(in srgb, var(--bell) 25%, var(--snow)); }
+.tap-strip { position: relative; height: 34px; margin: 12px 14px 0; border-bottom: 1px solid var(--line); }
+.tap-dot {
+  position: absolute; bottom: 4px; transform: translateX(-50%);
+  border-radius: 50%; background: var(--bell); transition: transform 0.12s;
+}
+.tap-dot.hit { transform: translateX(-50%) scale(1.6); background: var(--meadow); }
+.tap-info { min-height: 1.3em; }
+.tap-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tap-actions .btn { flex: 1 1 auto; }
+.tap-actions .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.history .replay { margin-left: 6px; border: 0; background: none; color: var(--meadow); cursor: pointer; font: inherit; padding: 0 4px; }

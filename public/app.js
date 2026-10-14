@@ -1,7 +1,7 @@
 import { createPasskey, getPasskey, supported } from "./webauthn.js";
 
 const $app = document.getElementById("app");
-const PATTERN_ICON = { tinkle: "🎐", quiet: "🔔", loud: "📯", obnoxious: "🚨" };
+const PATTERN_ICON = { tinkle: "🎐", quiet: "🔔", loud: "📯", obnoxious: "🚨", rhythm: "🥁" };
 const REACTIONS = { heart: "❤️", fire: "🔥", joy: "😂", eggplant: "🍆" };
 const STATUS_TEXT = { pending: "on its way…", rung: "rang", denied: "denied", failed: "failed", lost: "lost" };
 
@@ -215,6 +215,7 @@ async function bellView() {
   // Optional note that goes with the next ring (shown in Jan's notification).
   const note = h("input", { class: "ring-note", type: "text", maxlength: 140, placeholder: "Add a note (optional)", autocomplete: "off", enterkeyhint: "done", "aria-label": "Note for Jan" });
   const buttons = h("section", { class: "patterns" });
+  const tapPad = rhythmCard(() => reason(), (taps) => send("/ring/rhythm", { taps }));
   const result = h("div", { class: "result", "aria-live": "polite" });
   let cooldown = me.cooldown_seconds;
   let pending = me.pending_ring;
@@ -259,11 +260,15 @@ async function bellView() {
         );
       }),
     );
+    tapPad.render();
   }
 
-  async function ring(pattern) {
+  const ring = (pattern) => send("/ring", { pattern });
+
+  /** Sends a ring (a profile or a tap rhythm) with the note, then follows it. Resolves true if it was accepted. */
+  async function send(path, body) {
     try {
-      const { ring } = await api("POST", "/ring", { pattern, note: note.value });
+      const { ring } = await api("POST", path, { ...body, note: note.value });
       note.value = "";
       pending = ring;
       result.replaceChildren(h("p", { class: "pending" }, "🐄 Sending to the barn…"));
@@ -274,11 +279,13 @@ async function bellView() {
         renderHistory((await api("GET", "/rings?limit=10")).rings);
       }
       await refreshStats();
+      return true;
     } catch (e) {
       result.replaceChildren(h("p", { class: "warn" }, e.message));
       if (e.data?.retry_after) cooldown = e.data.retry_after;
       await refresh();
       await refreshStats();
+      return false;
     }
   }
 
@@ -362,7 +369,13 @@ async function bellView() {
               "li",
               { class: r.queued ? "ring-queued" : `ring-${r.status}` },
               h("span", { class: "when" }, stamp(r.requested_at)),
-              h("span", {}, `${PATTERN_ICON[r.pattern] ?? ""} ${r.pattern}`, isAdmin && r.user_name ? h("span", { class: "muted small" }, ` · ${r.user_name}`) : null),
+              h(
+                "span",
+                {},
+                `${PATTERN_ICON[r.pattern] ?? ""} ${r.pattern}`,
+                isAdmin && r.user_name ? h("span", { class: "muted small" }, ` · ${r.user_name}`) : null,
+                r.rhythm && h("button", { class: "replay", title: "Play this rhythm", "aria-label": "Play this rhythm", onclick: () => playRhythm(JSON.parse(r.rhythm)) }, "▶"),
+              ),
               h("span", { class: "st" }, r.queued ? "queued ⏰" : STATUS_TEXT[r.status]),
               typeof r.loudness === "number" && h("span", { class: "loud", title: "How loud it was at the bell" }, `📢 ${Math.round(r.loudness)} dB`),
               r.note && h("span", { class: "note" }, `“${r.note}”`),
@@ -380,6 +393,7 @@ async function bellView() {
     h("h2", {}, "Ring the bell"),
     note,
     buttons,
+    tapPad.el,
     result,
     statsSlot,
     trophies,
@@ -409,6 +423,149 @@ async function bellView() {
     refresh().catch(() => {});
     api("GET", "/rings?limit=10").then((r) => renderHistory(r.rings), () => {});
   }
+}
+
+// ---------- tap rhythm ----------
+// She taps a rhythm on the pad; the bell plays it back, one swing per tap.
+// Longer presses mean bigger swings. Mirrors src/lib/rhythm.ts.
+const RHYTHM = { maxHits: 40, maxSpanMs: 15_000, softMs: 80, hardMs: 500, ampMin: 15, ampMax: 70, speed: 1200, accel: 8000 };
+const tapStrength = (d) => Math.min(1, Math.max(0, (d - RHYTHM.softMs) / (RHYTHM.hardMs - RHYTHM.softMs)));
+const tapAmp = (d) => RHYTHM.ampMin + tapStrength(d) * (RHYTHM.ampMax - RHYTHM.ampMin);
+/** ms the bell needs to swing `d` steps. */
+function swingMs(d) {
+  const { speed: v, accel: a } = RHYTHM;
+  return 1000 * (d >= (v * v) / a ? d / v + v / a : 2 * Math.sqrt(d / a));
+}
+
+let audioCtx;
+/** Plays taps as cowbell clonks on the phone, so she hears it before the bell does. */
+function playRhythm(taps, onHit) {
+  try {
+    audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  } catch {
+    return;
+  }
+  const start = audioCtx.currentTime + 0.08;
+  taps.forEach((tap, i) => {
+    const at = start + tap.t / 1000;
+    const s = tapStrength(tap.d);
+    // A cowbell is roughly two detuned square waves through a band-pass, decaying fast.
+    const out = audioCtx.createGain();
+    const band = audioCtx.createBiquadFilter();
+    band.type = "bandpass";
+    band.frequency.value = 2640;
+    band.Q.value = 1.2;
+    band.connect(out).connect(audioCtx.destination);
+    out.gain.setValueAtTime(0.0001, at);
+    out.gain.exponentialRampToValueAtTime(0.15 + 0.55 * s, at + 0.004);
+    out.gain.exponentialRampToValueAtTime(0.0001, at + 0.25 + 0.5 * s);
+    for (const f of [587, 845]) {
+      const o = audioCtx.createOscillator();
+      o.type = "square";
+      o.frequency.value = f;
+      o.connect(band);
+      o.start(at);
+      o.stop(at + 0.8 + 0.5 * s);
+    }
+    if (onHit) setTimeout(() => onHit(i), (at - audioCtx.currentTime) * 1000);
+  });
+}
+
+/** The tap pad card. `why()` says why ringing is blocked right now; `send(taps)` rings. */
+function rhythmCard(why, send) {
+  let taps = [];
+  let start = null;
+  let downAt = null;
+  const pad = h("button", { class: "tap-pad", type: "button", "aria-label": "Tap pad: tap a rhythm" }, h("span", {}, "TAP"), h("span", { class: "small" }, "hold longer for a bigger swing"));
+  const strip = h("div", { class: "tap-strip", "aria-hidden": "true" });
+  const info = h("p", { class: "muted small tap-info" });
+  const preview = h("button", { class: "btn btn-ghost", type: "button" }, "▶ Preview");
+  const clear = h("button", { class: "btn btn-ghost", type: "button" }, "↺ Start over");
+  const go = h("button", { class: "btn", type: "button" }, "🥁 Send to the bell");
+  const el = h(
+    "details",
+    { class: "card rhythm" },
+    h("summary", {}, h("h2", { class: "inline" }, "🥁 Tap a rhythm")),
+    h("p", { class: "muted small" }, "Tap a rhythm and the bell plays it back. Up to 40 taps within 15 seconds."),
+    pad,
+    strip,
+    info,
+    h("div", { class: "tap-actions" }, preview, clear, go),
+  );
+
+  const now = () => performance.now();
+  pad.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    if (taps.length >= RHYTHM.maxHits) return;
+    const t = now();
+    if (start !== null && t - start > RHYTHM.maxSpanMs) return render("That's 15 seconds: the cow's attention span. Send it or start over.");
+    start ??= t;
+    downAt = t;
+    pad.classList.add("down");
+  });
+  const up = () => {
+    if (downAt === null) return;
+    taps.push({ t: Math.round(downAt - start), d: Math.round(now() - downAt) });
+    downAt = null;
+    pad.classList.remove("down");
+    render();
+  };
+  pad.addEventListener("pointerup", up);
+  pad.addEventListener("pointercancel", up);
+  pad.addEventListener("pointerleave", up);
+  pad.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  preview.onclick = () => playRhythm(taps, (i) => flash(i));
+  clear.onclick = () => {
+    taps = [];
+    start = null;
+    render();
+  };
+  go.onclick = async () => {
+    go.disabled = true;
+    if (await send(taps)) {
+      taps = [];
+      start = null;
+    }
+    render();
+  };
+
+  function flash(i) {
+    const dot = strip.children[i];
+    if (!dot) return;
+    dot.classList.add("hit");
+    setTimeout(() => dot.classList.remove("hit"), 180);
+  }
+
+  function render(note) {
+    const span = taps.length ? taps.at(-1).t : 0;
+    strip.replaceChildren(
+      ...taps.map((tap) => {
+        const dot = h("span", { class: "tap-dot" });
+        // CSP: positions and sizes are set from script, not style attributes.
+        dot.style.left = `${span ? (tap.t / span) * 100 : 0}%`;
+        const size = 10 + tapStrength(tap.d) * 18;
+        dot.style.width = dot.style.height = `${size}px`;
+        return dot;
+      }),
+    );
+    // Taps closer together than the bell can swing will land a little late.
+    const rushed = taps.some((tap, i) => i > 0 && tap.t - taps[i - 1].t < swingMs(tapAmp(tap.d) + tapAmp(taps[i - 1].d)));
+    info.textContent =
+      note ??
+      (taps.length === 0
+        ? "Nothing yet. Go on, tap."
+        : `${taps.length} ${taps.length === 1 ? "tap" : "taps"} · ${(span / 1000).toFixed(1)} s${taps.length >= RHYTHM.maxHits ? " · that's the maximum" : ""}${rushed ? " · some taps are faster than the bell can swing, they'll land a little late" : ""}`);
+    const blocked = why();
+    preview.disabled = taps.length === 0;
+    clear.disabled = taps.length === 0;
+    go.disabled = taps.length < 2 || !!blocked;
+    go.textContent = blocked && taps.length >= 2 ? `🥁 ${blocked}` : "🥁 Send to the bell";
+  }
+
+  render();
+  return { el, render: () => render() };
 }
 
 // ---------- reaction storm ----------
