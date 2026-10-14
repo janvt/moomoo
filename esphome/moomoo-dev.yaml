@@ -122,8 +122,73 @@ binary_sensor:
     icon: mdi:bell-ring
     lambda: return id(ring).is_running() || id(chaos).is_running() || id(test_turn).is_running();
 
-# State for the chaos script.
+# INMP441 I2S MEMS microphone (bench test on the dev board).
+# Wiring: SCK -> GPIO10, WS -> GPIO11, SD -> GPIO20, L/R -> GND (left channel),
+#   VDD -> 3V3, GND -> GND. Never 5V: the INMP441 is a 1.8–3.3 V part.
+# The prod board keeps 18/19/20 free for it; here 18/19 are the stepper's.
+i2s_audio:
+  - id: i2s_mic
+    i2s_bclk_pin: GPIO10    # SCK
+    i2s_lrclk_pin: GPIO11   # WS
+
+microphone:
+  - platform: i2s_audio
+    id: mic
+    i2s_audio_id: i2s_mic
+    adc_type: external
+    i2s_din_pin: GPIO20     # SD
+    channel: left           # L/R tied to GND
+    sample_rate: 16000
+    bits_per_sample: 32bit  # INMP441 sends 24 bits in a 32-bit slot
+    correct_dc_offset: true
+
+# Loudness in dBFS (0 = loudest the mic can report). The INMP441 reads
+# -26 dBFS at 94 dB SPL (±3 dB part to part), so dB SPL ≈ dBFS + 120.
+# The offset filters show that approximate SPL; calibrate against a phone
+# SPL meter and adjust the offset. The mic clips at 120 dB SPL.
+sensor:
+  - platform: sound_level
+    id: mic_level
+    passive: false          # runs continuously for the bench test
+    microphone:
+      microphone: mic
+    measurement_duration: 250ms
+    peak:
+      id: mic_peak
+      name: "Mic peak"
+      unit_of_measurement: dB
+      accuracy_decimals: 1
+      filters:
+        - offset: 120
+      on_value:
+        - lambda: |-
+            if (x > id(mic_loudest_value)) {
+              id(mic_loudest_value) = x;
+              id(mic_loudest).publish_state(x);
+            }
+    rms:
+      id: mic_rms
+      name: "Mic average"
+      unit_of_measurement: dB
+      accuracy_decimals: 1
+      filters:
+        - offset: 120
+
+  # Highest peak since boot or the last "Reset loudest" press: ring once,
+  # read this, without having to catch a 250 ms window in a graph.
+  - platform: template
+    id: mic_loudest
+    name: "Mic loudest"
+    unit_of_measurement: dB
+    accuracy_decimals: 1
+    update_interval: never
+
+# State for the mic test and the chaos script.
 globals:
+  - id: mic_loudest_value
+    type: float
+    initial_value: '-1000'
+
   - id: chaos_start
     type: uint32_t
     initial_value: '0'
@@ -469,3 +534,11 @@ button:
     icon: mdi:home-import-outline
     on_press:
       - script.execute: home
+
+  - platform: template
+    name: "Reset loudest"
+    icon: mdi:restore
+    on_press:
+      - lambda: |-
+          id(mic_loudest_value) = -1000;
+          id(mic_loudest).publish_state(NAN);
