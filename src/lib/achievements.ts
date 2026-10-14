@@ -33,6 +33,8 @@ export interface AchievementContext {
   /** Highest title level she's at or has reached (0..5). */
   terrorLevel: number;
   pushDevices: number;
+  /** Loudest ring Jan has rung himself (dB SPL), for "Louder Than Jan". */
+  janLoudest?: number | null;
 }
 
 export interface Achievement {
@@ -129,6 +131,32 @@ const medleySizes = (c: AchievementContext) => {
 const reasonCount = (c: AchievementContext, reason: string) => c.rings.filter((r) => r.reason === reason).length;
 const notes = (c: AchievementContext) => c.rings.filter((r) => r.note);
 const reachedLevels = (c: AchievementContext) => new Set([c.terrorLevel, ...c.terrorEvents.map((e) => e.to)]);
+/**
+ * Loudness thresholds in dB SPL, as measured by the bell's microphone (loudest
+ * 1 s average of a ring). Baseline of 14 Oct 2026: tinkle ~76, quiet ~85,
+ * loud 61–100 (erratic), obnoxious ~95. Digital full scale sits near 110 dB,
+ * so "overload" is just under that.
+ */
+export const LOUD = { mime: 55, library: 80, tractor: 95, prideAvg: 93, thunder: 100, overload: 107, knobSpread: 25 };
+/** Her rings the microphone measured, oldest first. */
+const measured = (c: AchievementContext) => rung(c).filter((r): r is AchRing & { loudness: number } => typeof r.loudness === "number");
+const loudest = (c: AchievementContext) => Math.max(-Infinity, ...measured(c).map((r) => r.loudness));
+const isNightRing = (r: AchRing) => {
+  const h = zurich(r.requested_at).h;
+  return h >= 22 || h < 7;
+};
+/** Longest run of consecutive measured rings where `ok(prev, cur)` holds (prev is undefined for the first). */
+function longestRun(c: AchievementContext, ok: (prev: number | undefined, cur: number) => boolean) {
+  let best = 0;
+  let run = 0;
+  let prev: number | undefined;
+  for (const { loudness } of measured(c)) {
+    run = ok(run ? prev : undefined, loudness) ? run + 1 : ok(undefined, loudness) ? 1 : 0;
+    best = Math.max(best, run);
+    prev = loudness;
+  }
+  return best;
+}
 const EMOJI_ONLY = /^(?:[\p{Extended_Pictographic}\p{Emoji_Component}‍️]|\s)+$/u;
 const PICTO = /\p{Extended_Pictographic}/gu;
 
@@ -153,6 +181,29 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: "oops", emoji: "🍆", name: "Oops.", description: "Get a 🍆 from Jan. You know what you did.", tier: "bronze", secret: true, check: (c) => reactionsCount(c, "eggplant") > 0 },
   { id: "bell_ringer", emoji: "🔔", name: "Bell Ringer", description: "Ring 10 times.", tier: "bronze", ...atLeast(10, countRung) },
   { id: "always_on", emoji: "📲", name: "Always On", description: "Turn on notifications.", tier: "bronze", check: (c) => c.pushDevices > 0 },
+
+  // Loud: bronze.
+  { id: "mic_check", emoji: "📢", name: "Mic Check, One Two", description: "Get a ring measured by the bell's microphone.", tier: "bronze", check: (c) => measured(c).length > 0 },
+  {
+    id: "library_voice",
+    emoji: "🤫",
+    name: "Library Voice",
+    description: `Ring under ${LOUD.library} dB. Technically, you rang.`,
+    tier: "bronze",
+    check: (c) => measured(c).some((r) => r.loudness < LOUD.library),
+  },
+  {
+    id: "big_tinkle_energy",
+    emoji: "🎐",
+    name: "Big Tinkle Energy",
+    description: "Ring a tinkle louder than one of your obnoxious rings.",
+    tier: "bronze",
+    check: (c) => {
+      const m = measured(c);
+      const quietestObnoxious = Math.min(Infinity, ...m.filter((r) => r.pattern === "obnoxious").map((r) => r.loudness));
+      return m.some((r) => r.pattern === "tinkle" && r.loudness > quietestObnoxious);
+    },
+  },
 
   // Silver: getting into it.
   { id: "night_owl", emoji: "🦉", name: "Night Owl", description: "Ring between 2 and 4 a.m.", tier: "silver", check: someRung((z) => z.h === 2 || z.h === 3) },
@@ -194,6 +245,41 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: "leet", emoji: "⌨️", name: "1337", description: "Ring at 13:37.", tier: "silver", secret: true, check: someRung((z) => z.h === 13 && z.min === 37) },
   { id: "pi_moo", emoji: "🥧", name: "π Moo", description: "Ring at 3:14.", tier: "silver", secret: true, check: someRung((z) => (z.h === 3 || z.h === 15) && z.min === 14) },
   { id: "talking_to_a_wall", emoji: "🧱", name: "Talking to a Wall", description: "Try 3 times while MooMoo is muted.", tier: "silver", secret: true, ...atLeast(3, (c) => reasonCount(c, "muted")) },
+
+  // Loud: silver.
+  { id: "tractor_pull", emoji: "🚜", name: "Tractor Pull", description: `Ring over ${LOUD.tractor} dB. Louder than a passing tractor.`, tier: "silver", check: (c) => loudest(c) >= LOUD.tractor },
+  {
+    id: "rising_tide",
+    emoji: "📈",
+    name: "Rising Tide",
+    description: "Three rings in a row, each louder than the last.",
+    tier: "silver",
+    ...atLeast(3, (c) => longestRun(c, (prev, cur) => prev === undefined || cur > prev)),
+  },
+  {
+    id: "volume_knob",
+    emoji: "🎚️",
+    name: "Volume Knob Enthusiast",
+    description: `Ring ${LOUD.knobSpread} dB apart on the same day: whisper, then scream.`,
+    tier: "silver",
+    check: (c) => {
+      const byDay = new Map<string, number[]>();
+      for (const r of measured(c)) {
+        const d = zurich(r.requested_at).day;
+        byDay.set(d, [...(byDay.get(d) ?? []), r.loudness]);
+      }
+      return [...byDay.values()].some((l) => Math.max(...l) - Math.min(...l) >= LOUD.knobSpread);
+    },
+  },
+  {
+    id: "turn_it_up",
+    emoji: "🔊",
+    name: "Turn It Up to Eleven",
+    description: "Beat your own loudest ring.",
+    tier: "silver",
+    check: (c) => measured(c).some((r, i, m) => i > 0 && r.loudness > Math.max(...m.slice(0, i).map((x) => x.loudness))),
+  },
+  { id: "moo_point", emoji: "🐮", name: "Moo Point", description: "Ring at exactly 69 dB. Nice.", tier: "silver", secret: true, check: (c) => measured(c).some((r) => Math.round(r.loudness) === 69) },
 
   // Gold: commitment.
   { id: "centurion", emoji: "💯", name: "Centurion", description: "Ring 100 times.", tier: "gold", ...atLeast(100, countRung) },
@@ -255,6 +341,63 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: "jingle_bell_rock", emoji: "🎄", name: "Jingle Bell Rock", description: "Ring over Christmas (24–26 December).", tier: "gold", secret: true, check: someRung((z) => z.m === 12 && z.d >= 24 && z.d <= 26) },
   { id: "moo_year", emoji: "🎆", name: "Happy Moo Year", description: "Ring in the first hour of the year.", tier: "gold", secret: true, check: someRung((z) => z.m === 1 && z.d === 1 && z.h === 0) },
   { id: "stuck_in_the_mud", emoji: "🪨", name: "Stuck in the Mud", description: "Ring while the bell was too stuck to move.", tier: "gold", secret: true, check: (c) => reasonCount(c, "no_motion") > 0 },
+
+  // Loud: gold.
+  { id: "thunder_cow", emoji: "🌩️", name: "Thunder Cow", description: `Ring over ${LOUD.thunder} dB.`, tier: "gold", check: (c) => loudest(c) >= LOUD.thunder },
+  {
+    id: "alpine_echo",
+    emoji: "🏔️",
+    name: "Alpine Echo",
+    description: `Five rings in a row over ${LOUD.tractor} dB. They heard it in the next valley.`,
+    tier: "gold",
+    ...atLeast(5, (c) => longestRun(c, (_prev, cur) => cur >= LOUD.tractor)),
+  },
+  {
+    id: "loud_and_proud",
+    emoji: "🫨",
+    name: "Loud and Proud",
+    description: `Average ${LOUD.prideAvg} dB or more over your last 20 rings.`,
+    tier: "gold",
+    check: (c) => {
+      const last = measured(c).slice(-20);
+      return last.length === 20 && last.reduce((a, r) => a + r.loudness, 0) / 20 >= LOUD.prideAvg;
+    },
+  },
+  {
+    id: "louder_than_jan",
+    emoji: "🥇",
+    name: "Louder Than Jan",
+    description: "Out-ring the loudest ring Jan has ever rung himself.",
+    tier: "gold",
+    check: (c) => typeof c.janLoudest === "number" && loudest(c) > c.janLoudest,
+  },
+  {
+    id: "silent_film",
+    emoji: "🎞️",
+    name: "Silent Film",
+    description: "Ring so softly the microphone barely noticed. Did it even happen?",
+    tier: "gold",
+    secret: true,
+    check: (c) => measured(c).some((r) => r.loudness < LOUD.mime),
+  },
+  {
+    id: "out_moo_d",
+    emoji: "😤",
+    name: "Out-Moo'd",
+    description: `Earn a 🍆 for a ring over ${LOUD.tractor} dB.`,
+    tier: "gold",
+    secret: true,
+    check: (c) => measured(c).some((r) => r.reaction === "eggplant" && r.loudness >= LOUD.tractor),
+  },
+  {
+    id: "inconsiderate_neighbour",
+    emoji: "🌙",
+    name: "Inconsiderate Neighbour",
+    description: `Ring over ${LOUD.tractor} dB between 22:00 and 07:00.`,
+    tier: "gold",
+    secret: true,
+    check: (c) => measured(c).some((r) => isNightRing(r) && r.loudness >= LOUD.tractor),
+  },
 
   // Legendary: annoyingly complex.
   { id: "udderly_unhinged", emoji: "🌋", name: "Udderly Unhinged", description: "Reach the top of the Reign of Terror.", tier: "legendary", check: (c) => reachedLevels(c).has(5) },
@@ -347,6 +490,16 @@ export const ACHIEVEMENTS: Achievement[] = [
   },
   { id: "symphony", emoji: "🎻", name: "Symphony No. 20", description: "Have 20 of your rings in one wake-up medley.", tier: "legendary", ...atLeast(20, (c) => Math.max(0, ...medleySizes(c))) },
   { id: "moo_llennium", emoji: "🏛️", name: "Moo-llennium", description: "Ring 1000 times.", tier: "legendary", ...atLeast(1000, countRung) },
+  { id: "overload", emoji: "💥", name: "Overload", description: "Ring so loud the microphone maxed out. The mic gave up before the cow did.", tier: "legendary", check: (c) => loudest(c) >= LOUD.overload },
+  {
+    id: "perfect_pitch",
+    emoji: "🎛️",
+    name: "Perfect Pitch",
+    description: "Ring at exactly 100.0 dB.",
+    tier: "legendary",
+    secret: true,
+    check: (c) => measured(c).some((r) => Math.round(r.loudness * 10) === 1000),
+  },
 ];
 
 export const ACHIEVEMENT_IDS = new Set(ACHIEVEMENTS.map((a) => a.id));

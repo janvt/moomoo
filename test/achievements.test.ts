@@ -47,6 +47,54 @@ describe("achievement definitions", () => {
     }
   });
 
+  it("hears how loud she rang", () => {
+    const at = (i: number, loudness: number | null, o: Partial<AchRing> = {}) => r(T0 + i * MIN, { loudness, ...o });
+    // Rings without a measurement don't count for any of them.
+    expect(has("mic_check", ctx({ rings: [at(0, null)] }))).toBe(false);
+    expect(has("mic_check", ctx({ rings: [at(0, 85)] }))).toBe(true);
+    expect(has("mic_check", ctx({ rings: [at(0, 85, { status: "denied" })] }))).toBe(false);
+
+    expect(has("library_voice", ctx({ rings: [at(0, 76)] }))).toBe(true);
+    expect(has("library_voice", ctx({ rings: [at(0, 85)] }))).toBe(false);
+    expect(has("big_tinkle_energy", ctx({ rings: [at(0, 90, { pattern: "obnoxious" }), at(1, 92, { pattern: "tinkle" })] }))).toBe(true);
+    expect(has("big_tinkle_energy", ctx({ rings: [at(0, 96, { pattern: "obnoxious" }), at(1, 76, { pattern: "tinkle" })] }))).toBe(false);
+
+    expect(has("tractor_pull", ctx({ rings: [at(0, 95.2)] }))).toBe(true);
+    expect(has("thunder_cow", ctx({ rings: [at(0, 99.9)] }))).toBe(false);
+    expect(has("thunder_cow", ctx({ rings: [at(0, 100)] }))).toBe(true);
+    expect(has("overload", ctx({ rings: [at(0, 108)] }))).toBe(true);
+
+    // Rising tide: three in a row, each louder; an unmeasured ring in between doesn't break it.
+    expect(has("rising_tide", ctx({ rings: [at(0, 80), at(1, 85), at(2, null), at(3, 90)] }))).toBe(true);
+    expect(has("rising_tide", ctx({ rings: [at(0, 80), at(1, 85), at(2, 84), at(3, 90)] }))).toBe(false);
+    expect(progress("rising_tide", ctx({ rings: [at(0, 80), at(1, 85), at(2, 84)] }))).toEqual([2, 3]);
+
+    expect(has("alpine_echo", ctx({ rings: [0, 1, 2, 3, 4].map((i) => at(i, 96)) }))).toBe(true);
+    expect(has("alpine_echo", ctx({ rings: [0, 1, 2, 3, 4].map((i) => at(i, i === 2 ? 90 : 96)) }))).toBe(false);
+
+    expect(has("volume_knob", ctx({ rings: [at(0, 70), at(60, 96)] }))).toBe(true);
+    expect(has("volume_knob", ctx({ rings: [r(T0, { loudness: 70 }), r(T0 + DAY, { loudness: 96 })] }))).toBe(false); // different days
+    expect(has("turn_it_up", ctx({ rings: [at(0, 90)] }))).toBe(false); // nothing to beat yet
+    expect(has("turn_it_up", ctx({ rings: [at(0, 90), at(1, 91)] }))).toBe(true);
+
+    const twenty = (db: number) => Array.from({ length: 20 }, (_, i) => at(i, db));
+    expect(has("loud_and_proud", ctx({ rings: twenty(93) }))).toBe(true);
+    expect(has("loud_and_proud", ctx({ rings: twenty(92) }))).toBe(false);
+    expect(has("loud_and_proud", ctx({ rings: twenty(99).slice(1) }))).toBe(false); // needs 20
+
+    expect(has("louder_than_jan", ctx({ rings: [at(0, 96)] }))).toBe(false); // Jan hasn't set a bar
+    expect(has("louder_than_jan", ctx({ rings: [at(0, 96)], janLoudest: 100 }))).toBe(false);
+    expect(has("louder_than_jan", ctx({ rings: [at(0, 100.1)], janLoudest: 100 }))).toBe(true);
+
+    expect(has("silent_film", ctx({ rings: [at(0, 52)] }))).toBe(true);
+    expect(has("moo_point", ctx({ rings: [at(0, 68.6)] }))).toBe(true);
+    expect(has("perfect_pitch", ctx({ rings: [at(0, 100)] }))).toBe(true);
+    expect(has("perfect_pitch", ctx({ rings: [at(0, 100.1)] }))).toBe(false);
+    expect(has("out_moo_d", ctx({ rings: [at(0, 96, { reaction: "eggplant", reacted_at: T0 + 60 * MIN })] }))).toBe(true);
+    expect(has("inconsiderate_neighbour", ctx({ rings: [r(Z("2026-10-02T23:30:00+02:00"), { loudness: 96 })] }))).toBe(true);
+    expect(has("inconsiderate_neighbour", ctx({ rings: [r(Z("2026-10-02T14:30:00+02:00"), { loudness: 96 })] }))).toBe(false);
+  });
+
   it("counts only rings that actually rang", () => {
     expect(has("first_moo", ctx({ rings: [r(T0, { status: "denied" })] }))).toBe(false);
     expect(has("first_moo", ctx({ rings: [r(T0)] }))).toBe(true);

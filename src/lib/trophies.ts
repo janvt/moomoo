@@ -7,7 +7,7 @@ import { reignOfTerror } from "./terror";
 
 /** Everything the achievement predicates look at, for one friend. */
 export async function achievementContext(env: Env, userId: string, now = Date.now()): Promise<AchievementContext> {
-  const [{ results: rings }, { results: refusals }, { results: events }, user, devices] = await Promise.all([
+  const [{ results: rings }, { results: refusals }, { results: events }, user, devices, jan] = await Promise.all([
     env.DB.prepare(
       "SELECT pattern, status, reason, requested_at, resolved_at, reaction, reacted_at, note, medley_id, loudness FROM rings WHERE user_id = ? ORDER BY requested_at",
     )
@@ -22,6 +22,7 @@ export async function achievementContext(env: Env, userId: string, now = Date.no
       .all<{ action: string; created_at: number; to_level: number }>(),
     env.DB.prepare("SELECT terror_level FROM users WHERE id = ?").bind(userId).first<{ terror_level: number | null }>(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?").bind(userId).first<{ n: number }>(),
+    env.DB.prepare("SELECT MAX(r.loudness) AS db FROM rings r JOIN users u ON u.id = r.user_id WHERE u.role = 'admin' AND r.status = 'rung'").first<{ db: number | null }>(),
   ]);
   const refusedAt = refusals.map((r) => r.created_at);
   const terrorScore = reignOfTerror(rings, refusedAt, now).score;
@@ -33,6 +34,7 @@ export async function achievementContext(env: Env, userId: string, now = Date.no
     terrorEvents: events.map((e) => ({ kind: e.action === "terror.promoted" ? "promoted" : "demoted", to: e.to_level, at: e.created_at })),
     terrorLevel: Math.max(levelFor(terrorScore), user?.terror_level ?? 0),
     pushDevices: devices?.n ?? 0,
+    janLoudest: jan?.db ?? null,
   };
 }
 
