@@ -133,10 +133,11 @@ const notes = (c: AchievementContext) => c.rings.filter((r) => r.note);
 const reachedLevels = (c: AchievementContext) => new Set([c.terrorLevel, ...c.terrorEvents.map((e) => e.to)]);
 /**
  * Loudness thresholds in dB SPL, as measured by the bell's microphone (loudest
- * 1 s average of a ring). Its calibration puts digital full scale near 110 dB,
- * so "overload" sits just under that. Tune these once real rings have come in.
+ * 1 s average of a ring). Baseline of 14 Oct 2026: tinkle ~76, quiet ~85,
+ * loud 61–100 (erratic), obnoxious ~95. Digital full scale sits near 110 dB,
+ * so "overload" is just under that.
  */
-export const LOUD = { mime: 50, library: 75, tractor: 90, prideAvg: 90, thunder: 100, overload: 107, knobSpread: 25 };
+export const LOUD = { mime: 55, library: 80, tractor: 95, prideAvg: 93, thunder: 100, overload: 107, knobSpread: 25 };
 /** Her rings the microphone measured, oldest first. */
 const measured = (c: AchievementContext) => rung(c).filter((r): r is AchRing & { loudness: number } => typeof r.loudness === "number");
 const loudest = (c: AchievementContext) => Math.max(-Infinity, ...measured(c).map((r) => r.loudness));
@@ -383,19 +384,19 @@ export const ACHIEVEMENTS: Achievement[] = [
     id: "out_moo_d",
     emoji: "😤",
     name: "Out-Moo'd",
-    description: `Earn a 🍆 for a ring over ${LOUD.thunder} dB.`,
+    description: `Earn a 🍆 for a ring over ${LOUD.tractor} dB.`,
     tier: "gold",
     secret: true,
-    check: (c) => measured(c).some((r) => r.reaction === "eggplant" && r.loudness >= LOUD.thunder),
+    check: (c) => measured(c).some((r) => r.reaction === "eggplant" && r.loudness >= LOUD.tractor),
   },
   {
     id: "inconsiderate_neighbour",
     emoji: "🌙",
     name: "Inconsiderate Neighbour",
-    description: `Ring over ${LOUD.thunder} dB between 22:00 and 07:00.`,
+    description: `Ring over ${LOUD.tractor} dB between 22:00 and 07:00.`,
     tier: "gold",
     secret: true,
-    check: (c) => measured(c).some((r) => isNightRing(r) && r.loudness >= LOUD.thunder),
+    check: (c) => measured(c).some((r) => isNightRing(r) && r.loudness >= LOUD.tractor),
   },
 
   // Legendary: annoyingly complex.
