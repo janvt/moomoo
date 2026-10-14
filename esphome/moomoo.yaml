@@ -15,6 +15,7 @@ esphome:
   on_boot:
     priority: -100
     then:
+      - microphone.capture: mic
       - script.execute: home
 
 esp32:
@@ -165,68 +166,115 @@ microphone:
     channel: left
     sample_rate: 16000
     bits_per_sample: 32bit
-    # Off for the raw-sample diagnostic: the DC correction would fill the low bits.
+    # We remove DC ourselves, together with the low-frequency filter below.
     correct_dc_offset: false
-    # DIAGNOSTIC (temporary): once a second, log what the I2S driver hands over.
-    # The INMP441 sends 24 bits MSB-first in a 32-bit slot, so if the samples
-    # are aligned, the low byte (low8) is always 0x00. max = largest |sample|
-    # this second; topbit = its highest set bit (30 = full scale).
+    # Own level measurement instead of ESPHome's sound_level sensor, which
+    # measures the full band. The raw samples showed the quiet-room level is
+    # dominated by low-frequency energy (hum/rumble) that a phone's dBA reading
+    # ignores; the suspected cause of the ~36 dB "offset". So: 4th-order Butterworth
+    # high-pass at 200 Hz, then RMS and peak over 1 s. Runs in the mic task;
+    # results go to globals and are published from the main loop (interval).
+    # Also drops the low byte: after its 24 bits the INMP441 lets SD float,
+    # which reads as 0x7F.
     on_data:
       - lambda: |-
-          static uint32_t last_ms = 0, n = 0, low8 = 0;
-          static uint32_t maxabs = 0;
-          static int32_t peek[4] = {0, 0, 0, 0};
+          static bool ready = false;
+          static float b0[2], b1[2], b2[2], a1[2], a2[2];
+          static float z1[2] = {0, 0}, z2[2] = {0, 0};
+          static float dc = 0, prev = 0, pk = 0;
+          static double sum_f = 0, sum_raw = 0;
+          static uint32_t n = 0, zc = 0, last_ms = 0;
+          if (!ready) {
+            const float w = 2.0f * (float) M_PI * 200.0f / 16000.0f;
+            const float c = cosf(w), sn = sinf(w);
+            const float q[2] = {0.5411961f, 1.3065630f};  // Butterworth, 4th order
+            for (int k = 0; k < 2; k++) {
+              const float al = sn / (2.0f * q[k]), a0 = 1.0f + al;
+              b0[k] = (1.0f + c) / 2.0f / a0;
+              b1[k] = -(1.0f + c) / a0;
+              b2[k] = b0[k];
+              a1[k] = -2.0f * c / a0;
+              a2[k] = (1.0f - al) / a0;
+            }
+            ready = true;
+            last_ms = millis();
+          }
           const size_t cnt = x.size() / 4;
           for (size_t i = 0; i < cnt; i++) {
             int32_t v;
             memcpy(&v, x.data() + i * 4, 4);
-            uint32_t a = v < 0 ? (uint32_t) (-(int64_t) v) : (uint32_t) v;
-            if (a > maxabs) maxabs = a;
-            low8 |= (uint32_t) v & 0xFF;
-            if (i < 4) peek[i] = v;
+            const float u = (float) (v & ~0xFF) * (1.0f / 2147483648.0f);
+            dc += 0.0005f * (u - dc);  // slow DC tracker, only for the diagnostics
+            const float r = u - dc;
+            sum_raw += (double) r * r;
+            if ((r >= 0) != (prev >= 0)) zc++;
+            prev = r;
+            float y = u;
+            for (int k = 0; k < 2; k++) {  // transposed direct form II biquads
+              const float o = b0[k] * y + z1[k];
+              z1[k] = b1[k] * y - a1[k] * o + z2[k];
+              z2[k] = b2[k] * y - a2[k] * o;
+              y = o;
+            }
+            sum_f += (double) y * y;
+            const float ay = fabsf(y);
+            if (ay > pk) pk = ay;
+            n++;
           }
-          n += cnt;
-          if (millis() - last_ms >= 1000) {
+          if (millis() - last_ms >= 1000 && n > 0) {
             last_ms = millis();
-            int topbit = maxabs ? 31 - __builtin_clz(maxabs) : -1;
-            ESP_LOGI("micraw", "n=%u max=0x%08X topbit=%d (%.1f dBFS) low8=0x%02X | %08X %08X %08X %08X",
-                     (unsigned) n, (unsigned) maxabs, topbit,
-                     20.0f * log10f((maxabs + 1.0f) / 2147483648.0f), (unsigned) low8,
-                     (unsigned) peek[0], (unsigned) peek[1], (unsigned) peek[2], (unsigned) peek[3]);
-            n = 0; low8 = 0; maxabs = 0;
+            const float rms_db = 10.0f * log10f((float) (sum_f / n) + 1e-20f);
+            const float peak_db = 20.0f * log10f(pk + 1e-10f);
+            const float raw_db = 10.0f * log10f((float) (sum_raw / n) + 1e-20f);
+            id(mic_rms_dbfs) = rms_db;
+            id(mic_peak_dbfs) = peak_db;
+            id(mic_fresh) = true;
+            // DIAGNOSTIC: unfiltered level and zero crossings (100/s = 50 Hz hum).
+            ESP_LOGD("mic", "filtered rms %.1f / peak %.1f dBFS | unfiltered rms %.1f dBFS, %u zero crossings/s",
+                     rms_db, peak_db, raw_db, (unsigned) zc);
+            sum_f = 0; sum_raw = 0; pk = 0; n = 0; zc = 0;
           }
 
+# Publishes the mic levels computed in the mic task.
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (!id(mic_fresh)) return;
+          id(mic_fresh) = false;
+          id(mic_peak).publish_state(id(mic_peak_dbfs));
+          id(mic_rms).publish_state(id(mic_rms_dbfs));
+
 sensor:
-  - platform: sound_level
-    id: mic_level
-    passive: false
-    microphone:
-      microphone: mic
-      # Explicit: the source's gain is applied before the 16-bit conversion
-      # and saturates. Readings sat exactly 36 dB (x64, the max gain) high
-      # and clipped at ~84 dB SPL, so pin it to 1.
-      gain_factor: 1
-    measurement_duration: 1s
-    # dBFS (decibels relative to full scale) + mic_offset = approx dB SPL
-    # (sound pressure level). Datasheet: -26 dBFS at 94 dB SPL, so 120;
-    # calibrate against a sound meter and change mic_offset.
-    peak:
-      id: mic_peak
-      name: "Mic peak"
-      unit_of_measurement: dB
-      accuracy_decimals: 1
-      filters:
-        - lambda: return x + id(mic_offset).state;
-      on_value:
-        - lambda: |-
-            if (id(ringing).state && x > id(ring_loudest)) id(ring_loudest) = x;
-    rms:
-      id: mic_rms
-      name: "Mic average"
-      unit_of_measurement: dB
-      accuracy_decimals: 1
-      filters:
-        - lambda: return x + id(mic_offset).state;
+  # dBFS (decibels relative to full scale) + mic_offset = approx dB SPL
+  # (sound pressure level). Datasheet: -26 dBFS at 94 dB SPL, so 120;
+  # calibrate against a sound meter and change mic_offset.
+  - platform: template
+    id: mic_peak
+    name: "Mic peak"
+    unit_of_measurement: dB
+    device_class: sound_pressure
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - lambda: return x + id(mic_offset).state;
+
+  # Ring loudness uses the loudest 1-second average during a ring: a single
+  # peak sample says little, and peaks clip first.
+  - platform: template
+    id: mic_rms
+    name: "Mic average"
+    unit_of_measurement: dB
+    device_class: sound_pressure
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - lambda: return x + id(mic_offset).state;
+    on_value:
+      - lambda: |-
+          if (id(ringing).state && x > id(ring_loudest)) id(ring_loudest) = x;
 
   - platform: template
     id: last_ring_loudness
@@ -238,6 +286,15 @@ sensor:
 
 # State for the chaos script.
 globals:
+  - id: mic_rms_dbfs
+    type: float
+    initial_value: '-200'
+  - id: mic_peak_dbfs
+    type: float
+    initial_value: '-200'
+  - id: mic_fresh
+    type: bool
+    initial_value: 'false'
   - id: ring_loudest
     type: float
     initial_value: '-1000'
