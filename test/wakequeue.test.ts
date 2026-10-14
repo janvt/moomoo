@@ -115,7 +115,7 @@ describe("wake-up medley", () => {
 
     // The tries still count as tries while Jan slept.
     const stats: any = await (await call(elly.cookie, "GET", "/api/stats")).json();
-    expect(stats).toMatchObject({ tried_while_asleep: 2, total_rung: 2, loudest: { loudness: 95.2, pattern: "loud" } });
+    expect(stats).toMatchObject({ tried_while_asleep: 2, total_rung: 2, loudest: { loudness: 95.2, pattern: "loud" }, quietest: { loudness: 95.2, pattern: "loud" } });
   });
 
   it("fails the queued rings when HA denies the medley", async () => {
