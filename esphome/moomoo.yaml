@@ -135,9 +135,77 @@ binary_sensor:
     name: "Ringing"
     icon: mdi:bell-ring
     lambda: return id(ring).is_running() || id(chaos).is_running() || id(test_turn).is_running();
+    # Track the loudest moment of each ring for "Last ring loudness".
+    on_press:
+      - lambda: id(ring_loudest) = -1000;
+    on_release:
+      - lambda: |-
+          if (id(ring_loudest) > -1000) id(last_ring_loudness).publish_state(id(ring_loudest));
+
+# DFRobot SEN0327 I2S (Inter-IC Sound) MEMS microphone, MSM261S4030H0 chip.
+# Measures how loud each ring is, and the room level.
+# Cable header J2 (module pin -> board):
+#   1 GND -> GND, 2 3V3 -> 3V3 (never 5 V), 3 WS -> GPIO4,
+#   4 LR_SEL -> GND (left channel), 5 BCK -> GPIO5, 6 DAT -> GPIO0.
+# GPIO4/5 are strapping pins, but only the ESP drives WS and BCK, so nothing
+# pulls them at boot. DAT, the one line the mic drives, is on non-strapping GPIO0.
+i2s_audio:
+  - id: i2s_mic
+    i2s_bclk_pin: GPIO5     # BCK
+    i2s_lrclk_pin: GPIO4    # WS
+
+microphone:
+  - platform: i2s_audio
+    id: mic
+    i2s_audio_id: i2s_mic
+    adc_type: external
+    i2s_din_pin: GPIO0      # DAT
+    channel: left
+    sample_rate: 16000
+    bits_per_sample: 32bit
+    correct_dc_offset: true
+
+sensor:
+  - platform: sound_level
+    id: mic_level
+    passive: false
+    microphone:
+      microphone: mic
+    measurement_duration: 1s
+    # dBFS (decibels relative to full scale) + mic_offset = approx dB SPL
+    # (sound pressure level). Datasheet: -26 dBFS at 94 dB SPL, so 120;
+    # calibrate against a sound meter and change mic_offset.
+    peak:
+      id: mic_peak
+      name: "Mic peak"
+      unit_of_measurement: dB
+      accuracy_decimals: 1
+      filters:
+        - lambda: return x + id(mic_offset).state;
+      on_value:
+        - lambda: |-
+            if (id(ringing).state && x > id(ring_loudest)) id(ring_loudest) = x;
+    rms:
+      id: mic_rms
+      name: "Mic average"
+      unit_of_measurement: dB
+      accuracy_decimals: 1
+      filters:
+        - lambda: return x + id(mic_offset).state;
+
+  - platform: template
+    id: last_ring_loudness
+    name: "Last ring loudness"
+    icon: mdi:bell-ring-outline
+    unit_of_measurement: dB
+    accuracy_decimals: 1
+    update_interval: never
 
 # State for the chaos script.
 globals:
+  - id: ring_loudest
+    type: float
+    initial_value: '-1000'
   - id: chaos_start
     type: uint32_t
     initial_value: '0'
@@ -158,6 +226,21 @@ globals:
 # Tuning sliders: dial in a profile live, play it with "Play tuning",
 # then copy the values into the profile table in Home Assistant.
 number:
+  # Calibration: dB SPL = dBFS + this. Set it so "Mic average" matches a
+  # sound meter held next to the mic.
+  - platform: template
+    id: mic_offset
+    name: "Mic calibration offset"
+    icon: mdi:tune-vertical
+    entity_category: config
+    unit_of_measurement: dB
+    min_value: 100
+    max_value: 140
+    step: 0.1
+    initial_value: 120
+    optimistic: true
+    restore_value: true
+
   - platform: template
     id: tune_swings
     name: "Tuning swings"
