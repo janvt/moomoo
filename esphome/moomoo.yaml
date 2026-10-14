@@ -165,7 +165,36 @@ microphone:
     channel: left
     sample_rate: 16000
     bits_per_sample: 32bit
-    correct_dc_offset: true
+    # Off for the raw-sample diagnostic: the DC correction would fill the low bits.
+    correct_dc_offset: false
+    # DIAGNOSTIC (temporary): once a second, log what the I2S driver hands over.
+    # The INMP441 sends 24 bits MSB-first in a 32-bit slot, so if the samples
+    # are aligned, the low byte (low8) is always 0x00. max = largest |sample|
+    # this second; topbit = its highest set bit (30 = full scale).
+    on_data:
+      - lambda: |-
+          static uint32_t last_ms = 0, n = 0, low8 = 0;
+          static uint32_t maxabs = 0;
+          static int32_t peek[4] = {0, 0, 0, 0};
+          const size_t cnt = x.size() / 4;
+          for (size_t i = 0; i < cnt; i++) {
+            int32_t v;
+            memcpy(&v, x.data() + i * 4, 4);
+            uint32_t a = v < 0 ? (uint32_t) (-(int64_t) v) : (uint32_t) v;
+            if (a > maxabs) maxabs = a;
+            low8 |= (uint32_t) v & 0xFF;
+            if (i < 4) peek[i] = v;
+          }
+          n += cnt;
+          if (millis() - last_ms >= 1000) {
+            last_ms = millis();
+            int topbit = maxabs ? 31 - __builtin_clz(maxabs) : -1;
+            ESP_LOGI("micraw", "n=%u max=0x%08X topbit=%d (%.1f dBFS) low8=0x%02X | %08X %08X %08X %08X",
+                     (unsigned) n, (unsigned) maxabs, topbit,
+                     20.0f * log10f((maxabs + 1.0f) / 2147483648.0f), (unsigned) low8,
+                     (unsigned) peek[0], (unsigned) peek[1], (unsigned) peek[2], (unsigned) peek[3]);
+            n = 0; low8 = 0; maxabs = 0;
+          }
 
 sensor:
   - platform: sound_level
