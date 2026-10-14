@@ -165,6 +165,7 @@ microphone:
     channel: left
     sample_rate: 16000
     bits_per_sample: 24bit   # experiment: 32bit read ~36 dB (x64) high
+    mclk_multiple: 384       # 24-bit needs a multiple of 3; the INMP441 has no MCLK pin anyway
     correct_dc_offset: true
 
 sensor:
