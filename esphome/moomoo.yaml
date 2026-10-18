@@ -102,8 +102,15 @@ api:
             then:
               - script.execute:
                   id: rhythm
-                  amps: !lambda return amps;
-                  gaps: !lambda return gaps;
+                  # API lists arrive as FixedVector<int32_t>; the script takes std::vector<int>.
+                  amps: !lambda |-
+                    std::vector<int> v;
+                    for (size_t i = 0; i < amps.size(); i++) v.push_back(amps[i]);
+                    return v;
+                  gaps: !lambda |-
+                    std::vector<int> v;
+                    for (size_t i = 0; i < gaps.size(); i++) v.push_back(gaps[i]);
+                    return v;
 
 ota:
   - platform: esphome
