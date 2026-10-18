@@ -215,10 +215,11 @@ async function bellView() {
   // Optional note that goes with the next ring (shown in Jan's notification).
   const note = h("input", { class: "ring-note", type: "text", maxlength: 140, placeholder: "Add a note (optional)", autocomplete: "off", enterkeyhint: "done", "aria-label": "Note for Jan" });
   const buttons = h("section", { class: "patterns" });
-  const tapPad = rhythmCard(() => reason(), (taps) => send("/ring/rhythm", { taps }));
   const result = h("div", { class: "result", "aria-live": "polite" });
   let cooldown = me.cooldown_seconds;
   let pending = me.pending_ring;
+  // After cooldown/pending: the tap pad renders right away and asks reason().
+  const tapPad = rhythmCard(() => reason(), (taps) => send("/ring/rhythm", { taps }));
 
   function renderStatus() {
     const s = me.state;
