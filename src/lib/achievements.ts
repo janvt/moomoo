@@ -18,6 +18,8 @@ export interface AchRing {
   note: string | null;
   medley_id: string | null;
   loudness?: number | null;
+  /** Her taps as JSON [{t, d}] for tap rhythms (pattern "rhythm"). */
+  rhythm?: string | null;
 }
 
 export interface AchievementContext {
@@ -157,6 +159,79 @@ function longestRun(c: AchievementContext, ok: (prev: number | undefined, cur: n
   }
   return best;
 }
+// Tap rhythms: each ring's taps (ms since the first tap, ms held).
+type Taps = { t: number; d: number }[];
+/** Presses at least this long count as long (a dash, a clap). */
+const LONG_PRESS_MS = 250;
+/** Her tap rhythms that rang, with their taps, oldest first. */
+function rhythms(c: AchievementContext) {
+  const out: { ring: AchRing; taps: Taps }[] = [];
+  for (const ring of rung(c)) {
+    if (ring.pattern !== "rhythm" || !ring.rhythm) continue;
+    try {
+      const taps = JSON.parse(ring.rhythm);
+      if (Array.isArray(taps) && taps.length >= 2) out.push({ ring, taps });
+    } catch {}
+  }
+  return out;
+}
+const someRhythm = (pred: (taps: Taps, ring: AchRing) => boolean) => (c: AchievementContext) => rhythms(c).some((x) => pred(x.taps, x.ring));
+/** Time from each tap to the next. */
+const intervals = (taps: Taps) => taps.slice(1).map((x, i) => x.t - taps[i].t);
+const isLong = (d: number) => d >= LONG_PRESS_MS;
+/** Every interval within `tol` (fraction) of their mean. */
+function steady(taps: Taps, tol: number) {
+  const iv = intervals(taps);
+  const mean = iv.reduce((a, b) => a + b, 0) / iv.length;
+  return mean > 0 && iv.every((x) => Math.abs(x - mean) <= tol * mean);
+}
+/** Do the intervals have this shape (relative lengths), at any tempo, within `tol`? */
+function shaped(taps: Taps, shape: number[], tol = 0.3) {
+  const iv = intervals(taps);
+  if (iv.length !== shape.length) return false;
+  const unit = iv.reduce((a, b) => a + b, 0) / shape.reduce((a, b) => a + b, 0);
+  return unit > 0 && iv.every((x, i) => Math.abs(x - shape[i] * unit) <= tol * shape[i] * unit);
+}
+/** Same number of taps and every interval within 10% (or 20 ms). */
+const sameRhythm = (a: Taps, b: Taps) => {
+  if (a.length !== b.length || a.length < 3) return false;
+  const ia = intervals(a);
+  const ib = intervals(b);
+  return ia.every((x, i) => Math.abs(x - ib[i]) <= Math.max(20, 0.1 * Math.max(x, ib[i])));
+};
+/** Lub-dub: 3 or more pairs, a short gap inside each pair and a long one between pairs. */
+function heartbeat(taps: Taps) {
+  const iv = intervals(taps);
+  for (let i = 0; i + 5 <= iv.length; i++) {
+    const w = iv.slice(i, i + 5); // s l s l s
+    const short = [w[0], w[2], w[4]];
+    const long = [w[1], w[3]];
+    if (Math.max(...short) < 0.6 * Math.min(...long) && Math.max(...short) <= 1.4 * Math.min(...short) && Math.max(...long) <= 1.4 * Math.min(...long)) return true;
+  }
+  return false;
+}
+/** Morse: the presses (dot/dash) and longer gaps between letters, from release to the next press. */
+function morse(taps: Taps, letters: string[]) {
+  const code = letters.join("");
+  if (taps.length !== code.length) return false;
+  if (![...code].every((ch, i) => (ch === "-") === isLong(taps[i].d))) return false;
+  if (letters.length < 2) return true;
+  const gaps = taps.slice(1).map((x, i) => x.t - (taps[i].t + taps[i].d));
+  const ends = new Set<number>();
+  let k = -1;
+  for (const l of letters.slice(0, -1)) ends.add((k += l.length));
+  const between = gaps.filter((_, i) => ends.has(i));
+  const within = gaps.filter((_, i) => !ends.has(i));
+  return within.length === 0 || Math.min(...between) > 1.5 * Math.max(...within);
+}
+/** Stomp, stomp, CLAP, (rest): at least three times. */
+function weWillRockYou(taps: Taps) {
+  if (taps.length < 9) return false;
+  const nine = taps.slice(0, 9);
+  if (!nine.every((x, i) => isLong(x.d) === (i % 3 === 2))) return false;
+  return shaped(nine, [1, 1, 2, 1, 1, 2, 1, 1]);
+}
+
 const EMOJI_ONLY = /^(?:[\p{Extended_Pictographic}\p{Emoji_Component}‍️]|\s)+$/u;
 const PICTO = /\p{Extended_Pictographic}/gu;
 
@@ -204,6 +279,10 @@ export const ACHIEVEMENTS: Achievement[] = [
       return m.some((r) => r.pattern === "tinkle" && r.loudness > quietestObnoxious);
     },
   },
+
+  // Rhythm: bronze.
+  { id: "first_beat", emoji: "🥁", name: "First Beat", description: "Send a tap rhythm.", tier: "bronze", check: (c) => rhythms(c).length > 0 },
+  { id: "composer", emoji: "🎵", name: "Composer", description: "Get a ❤️ from Jan on one of your rhythms.", tier: "bronze", check: someRhythm((_t, r) => r.reaction === "heart") },
 
   // Silver: getting into it.
   { id: "night_owl", emoji: "🦉", name: "Night Owl", description: "Ring between 2 and 4 a.m.", tier: "silver", check: someRung((z) => z.h === 2 || z.h === 3) },
@@ -280,6 +359,29 @@ export const ACHIEVEMENTS: Achievement[] = [
     check: (c) => measured(c).some((r, i, m) => i > 0 && r.loudness > Math.max(...m.slice(0, i).map((x) => x.loudness))),
   },
   { id: "moo_point", emoji: "🐮", name: "Moo Point", description: "Ring at exactly 69 dB. Nice.", tier: "silver", secret: true, check: (c) => measured(c).some((r) => Math.round(r.loudness) === 69) },
+
+  // Rhythm: silver.
+  { id: "drum_solo", emoji: "🪘", name: "Drum Solo", description: "Use all 40 taps in one rhythm.", tier: "silver", check: someRhythm((t) => t.length >= 40) },
+  { id: "largo", emoji: "🐢", name: "Largo", description: "Spread six taps or fewer over at least 12 seconds.", tier: "silver", check: someRhythm((t) => t.length <= 6 && t.at(-1)!.t >= 12_000) },
+  {
+    id: "blast_beat",
+    emoji: "⚡",
+    name: "Blast Beat",
+    description: "Tap faster than the bell can swing for most of a rhythm. The cow tries its best.",
+    tier: "silver",
+    check: someRhythm((t) => t.length >= 8 && intervals(t).filter((x) => x < 180).length >= 0.75 * (t.length - 1)),
+  },
+  {
+    id: "groundhog_day",
+    emoji: "🔁",
+    name: "Groundhog Day",
+    description: "Send the same rhythm twice.",
+    tier: "silver",
+    check: (c) => {
+      const all = rhythms(c);
+      return all.some((a, i) => all.slice(i + 1).some((b) => sameRhythm(a.taps, b.taps)));
+    },
+  },
 
   // Gold: commitment.
   { id: "centurion", emoji: "💯", name: "Centurion", description: "Ring 100 times.", tier: "gold", ...atLeast(100, countRung) },
@@ -399,6 +501,23 @@ export const ACHIEVEMENTS: Achievement[] = [
     check: (c) => measured(c).some((r) => isNightRing(r) && r.loudness >= LOUD.tractor),
   },
 
+  // Rhythm: gold.
+  { id: "heartbeat", emoji: "💓", name: "Heartbeat", description: "Lub-dub, lub-dub, lub-dub.", tier: "gold", check: someRhythm(heartbeat) },
+  { id: "four_on_the_floor", emoji: "🕺", name: "Four on the Floor", description: "Tap 8 or more perfectly even beats.", tier: "gold", check: someRhythm((t) => t.length >= 8 && steady(t, 0.1)) },
+  { id: "drum_diva", emoji: "🎙️", name: "Drum Diva", description: "Get a 🍆 on a rhythm.", tier: "gold", check: someRhythm((_t, r) => r.reaction === "eggplant") },
+  {
+    id: "shave_and_a_haircut",
+    emoji: "💈",
+    name: "Shave and a Haircut",
+    description: "Tap the classic. …two bits!",
+    tier: "gold",
+    secret: true,
+    // shave, and-a, hair, cut, (rest), two, bits: onsets 2:1:1:2:4:2 eighths apart.
+    check: someRhythm((t) => shaped(t, [2, 1, 1, 2, 4, 2])),
+  },
+  { id: "we_will_rock_you", emoji: "👏", name: "We Will Rock You", description: "Stomp, stomp, CLAP. Three times.", tier: "gold", secret: true, check: someRhythm(weWillRockYou) },
+  { id: "save_our_cow", emoji: "🆘", name: "Save Our Cow", description: "Tap SOS in Morse: · · · – – – · · ·", tier: "gold", secret: true, check: someRhythm((t) => morse(t, ["...", "---", "..."])) },
+
   // Legendary: annoyingly complex.
   { id: "udderly_unhinged", emoji: "🌋", name: "Udderly Unhinged", description: "Reach the top of the Reign of Terror.", tier: "legendary", check: (c) => reachedLevels(c).has(5) },
   {
@@ -500,6 +619,8 @@ export const ACHIEVEMENTS: Achievement[] = [
     secret: true,
     check: (c) => measured(c).some((r) => Math.round(r.loudness * 10) === 1000),
   },
+  { id: "human_metronome", emoji: "🎹", name: "Human Metronome", description: "Tap 16 or more beats with under 5% wobble.", tier: "legendary", check: someRhythm((t) => t.length >= 16 && steady(t, 0.05)) },
+  { id: "moo_rse_operator", emoji: "📡", name: "Moo-rse Operator", description: "Spell MOO in Morse: – – / – – – / – – –", tier: "legendary", secret: true, check: someRhythm((t) => morse(t, ["--", "---", "---"])) },
 ];
 
 export const ACHIEVEMENT_IDS = new Set(ACHIEVEMENTS.map((a) => a.id));

@@ -95,6 +95,56 @@ describe("achievement definitions", () => {
     expect(has("inconsiderate_neighbour", ctx({ rings: [r(Z("2026-10-02T14:30:00+02:00"), { loudness: 96 })] }))).toBe(false);
   });
 
+  it("listens to her tap rhythms", () => {
+    // Taps from intervals (ms) and press lengths (one per tap, or the same for all).
+    const taps = (iv: number[], d: number | number[] = 100) => {
+      let t = 0;
+      const press = (i: number) => (Array.isArray(d) ? d[i] : d);
+      return [{ t: 0, d: press(0) }, ...iv.map((x, i) => ({ t: (t += x), d: press(i + 1) }))];
+    };
+    const beat = (iv: number[], d?: number | number[], o: Partial<AchRing> = {}, i = 0) =>
+      r(T0 + i * MIN, { pattern: "rhythm", rhythm: JSON.stringify(taps(iv, d)), ...o });
+    const hasRhythm = (id: string, ...rings: AchRing[]) => has(id, ctx({ rings }));
+
+    expect(hasRhythm("first_beat", beat([300]))).toBe(true);
+    expect(hasRhythm("first_beat", beat([300], 100, { status: "denied" }))).toBe(false);
+    expect(hasRhythm("composer", beat([300], 100, { reaction: "heart", reacted_at: T0 + MIN }))).toBe(true);
+    expect(hasRhythm("drum_diva", beat([300], 100, { reaction: "eggplant", reacted_at: T0 + MIN }))).toBe(true);
+    expect(hasRhythm("drum_solo", beat(Array(39).fill(200)))).toBe(true);
+    expect(hasRhythm("largo", beat([3000, 3000, 3000, 3000]))).toBe(true);
+    expect(hasRhythm("largo", beat([3000, 3000, 3000]))).toBe(false); // only 9 s
+    expect(hasRhythm("blast_beat", beat(Array(9).fill(120)))).toBe(true);
+    expect(hasRhythm("blast_beat", beat(Array(9).fill(300)))).toBe(false);
+
+    expect(hasRhythm("groundhog_day", beat([300, 600]), beat([310, 590], 100, {}, 1))).toBe(true);
+    expect(hasRhythm("groundhog_day", beat([300, 600]), beat([400, 600], 100, {}, 1))).toBe(false);
+
+    expect(hasRhythm("heartbeat", beat([150, 600, 160, 590, 150]))).toBe(true);
+    expect(hasRhythm("heartbeat", beat([400, 400, 400, 400, 400]))).toBe(false);
+    expect(hasRhythm("four_on_the_floor", beat(Array(7).fill(500)))).toBe(true);
+    expect(hasRhythm("four_on_the_floor", beat([500, 500, 500, 500, 500, 500, 700]))).toBe(false);
+    expect(hasRhythm("human_metronome", beat(Array.from({ length: 15 }, (_, i) => 500 + (i % 2 ? 10 : -10))))).toBe(true);
+    expect(hasRhythm("human_metronome", beat(Array.from({ length: 15 }, (_, i) => 500 + (i % 2 ? 40 : -40))))).toBe(false);
+
+    // Any tempo: the shape is what counts.
+    for (const eighth of [120, 250]) {
+      expect(hasRhythm("shave_and_a_haircut", beat([2, 1, 1, 2, 4, 2].map((x) => x * eighth)))).toBe(true);
+    }
+    expect(hasRhythm("shave_and_a_haircut", beat([1, 1, 1, 1, 1, 1].map((x) => x * 150)))).toBe(false);
+    const stompClap = [1, 1, 2, 1, 1, 2, 1, 1].map((x) => x * 400);
+    expect(hasRhythm("we_will_rock_you", beat(stompClap, [100, 100, 400, 100, 100, 400, 100, 100, 400]))).toBe(true);
+    expect(hasRhythm("we_will_rock_you", beat(stompClap, 100))).toBe(false); // no claps
+
+    // Morse: short and long presses, longer gaps between letters.
+    expect(hasRhythm("save_our_cow", beat([200, 200, 500, 500, 500, 800, 200, 200], [100, 100, 100, 400, 400, 400, 100, 100, 100]))).toBe(true);
+    expect(hasRhythm("save_our_cow", beat([200, 200, 500, 500, 500, 800, 200, 200], 100))).toBe(false); // no dashes
+    expect(hasRhythm("moo_rse_operator", beat([500, 1200, 500, 500, 1200, 500, 500], 350))).toBe(true);
+    expect(hasRhythm("moo_rse_operator", beat([500, 500, 500, 500, 500, 500, 500], 350))).toBe(false); // no letter gaps
+
+    // Broken or missing taps never count.
+    expect(hasRhythm("first_beat", r(T0, { pattern: "rhythm", rhythm: "not json" }))).toBe(false);
+  });
+
   it("counts only rings that actually rang", () => {
     expect(has("first_moo", ctx({ rings: [r(T0, { status: "denied" })] }))).toBe(false);
     expect(has("first_moo", ctx({ rings: [r(T0)] }))).toBe(true);
