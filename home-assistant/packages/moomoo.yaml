@@ -114,7 +114,7 @@ automation:
       fallback_seconds: 10
       # Jan's phone (HA companion app). Friends' rings notify it with reaction buttons.
       notify_action: notify.mobile_app_schmatzphone
-      icons: { tinkle: "🎐", quiet: "🔔", loud: "📯", obnoxious: "🚨" }
+      icons: { tinkle: "🎐", quiet: "🔔", loud: "📯", obnoxious: "🚨", rhythm: "🥁" }
       body: "{{ trigger.json if trigger.json is mapping else {} }}"
       pattern: "{{ body.get('pattern', '') | string }}"
       ring_id: "{{ body.get('ring_id', '') | string }}"
@@ -128,11 +128,22 @@ automation:
       # stats. The friend sees the matching message below.
       is_medley: "{{ pattern.startswith('medley:') }}"
       medley: "{{ pattern[7:].split(',') if is_medley else [] }}"
+      # A tap rhythm from her tap pad: "rhythm:amp-gap,amp-gap,…", one swing per
+      # hit (steps out, ms to wait at the turn). Played by the firmware's rhythm
+      # action, which clamps everything again. Only the C6 Zero has that action.
+      is_rhythm: "{{ pattern.startswith('rhythm:') }}"
+      rhythm: "{{ pattern[7:].split(',') if is_rhythm else [] }}"
+      rhythm_ok: >-
+        {{ is_rhythm and rhythm | length >= 2 and rhythm | length <= 40
+           and rhythm | select('match', '^[0-9]{1,3}-[0-9]{1,4}$') | list | length == rhythm | length }}
+      # How the pattern reads in Jan's notification.
+      pattern_name: "{{ 'a tap rhythm' if is_rhythm else pattern }}"
       reason: >-
         {%- if not signed or not fresh or replayed -%}
           unauthorized
-        {%- elif (not is_medley and pattern not in allowed)
-              or (is_medley and (medley | length == 0 or medley | length > 20 or medley | reject('in', allowed) | list | length > 0)) -%}
+        {%- elif (not is_medley and not is_rhythm and pattern not in allowed)
+              or (is_medley and (medley | length == 0 or medley | length > 20 or medley | reject('in', allowed) | list | length > 0))
+              or (is_rhythm and (not rhythm_ok or bell != 'moomoo')) -%}
           unknown_pattern
         {%- elif is_state('input_boolean.moomoo_mute', 'on') -%}
           muted
@@ -267,10 +278,17 @@ automation:
               duration: "{{ 3 if has_ringing else fallback_seconds }}"
           # The script and the firmware's ring engine are both mode: single,
           # so a call while the bell is still swinging is ignored.
-          - action: script.moomoo_ring
-            data:
-              profile: "{{ pattern }}"
-              device: "{{ bell }}"
+          - if: "{{ is_rhythm }}"
+            then:
+              - action: "esphome.{{ bell }}_rhythm"
+                data:
+                  amps: "{{ rhythm | map('regex_replace', '-.*$', '') | map('int') | list }}"
+                  gaps: "{{ rhythm | map('regex_replace', '^.*-', '') | map('int') | list }}"
+            else:
+              - action: script.moomoo_ring
+                data:
+                  profile: "{{ pattern }}"
+                  device: "{{ bell }}"
           # Only claim "rung" once the bell has actually started moving.
           - if: "{{ has_ringing }}"
             then:
@@ -312,7 +330,7 @@ automation:
                   title: MooMoo
                   message: >-
                     {{ (body.get('from', 'Someone') | string)[:30] }} rang
-                    {{ pattern }} {{ icons.get(pattern, '🔔') }}{% if body.get('note') %}:
+                    {{ pattern_name }} {{ icons.get('rhythm' if is_rhythm else pattern, '🔔') }}{% if body.get('note') %}:
                     “{{ (body.get('note') | string)[:140] }}”{% endif %}
                   data:
                     tag: "moomoo-{{ ring_id }}"

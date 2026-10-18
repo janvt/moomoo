@@ -1,6 +1,10 @@
 import type { Env, Pattern, User } from "../env";
 import { ringSignature } from "./crypto";
 import { audit, getDeviceState, getSettings } from "./db";
+import { compileRhythm, rhythmPattern, type Tap } from "./rhythm";
+
+/** A profile, or one of her tap rhythms. */
+export type RingPattern = Pattern | "rhythm";
 
 export interface RingRow {
   id: string;
@@ -47,13 +51,19 @@ export function cleanNote(raw: unknown, max = NOTE_MAX): string | null {
   return text ? [...text].slice(0, max).join("") : null;
 }
 
-export async function requestRing(env: Env, user: User, pattern: Pattern, note: string | null = null): Promise<RingOutcome> {
+export async function requestRing(
+  env: Env,
+  user: User,
+  pattern: RingPattern,
+  note: string | null = null,
+  taps: Tap[] | null = null,
+): Promise<RingOutcome> {
   const refusal = await checkRing(env, user);
   if (refusal) {
     await audit(env, user.id, "ring.refused", { pattern, reason: refusal.error }).run();
     return refusal;
   }
-  return sendRing(env, user, pattern, note);
+  return sendRing(env, user, pattern, note, taps);
 }
 
 async function checkRing(env: Env, user: User): Promise<Refusal | null> {
@@ -103,15 +113,18 @@ export async function callHa(env: Env, pattern: string, ringId: string, extra: R
   }
 }
 
-async function sendRing(env: Env, user: User, pattern: Pattern, note: string | null): Promise<RingOutcome> {
+async function sendRing(env: Env, user: User, pattern: RingPattern, note: string | null, taps: Tap[] | null): Promise<RingOutcome> {
   const id = crypto.randomUUID();
-  await env.DB.prepare("INSERT INTO rings (id, user_id, pattern, status, requested_at, note) VALUES (?, ?, ?, 'pending', ?, ?)")
-    .bind(id, user.id, pattern, Date.now(), note)
+  await env.DB.prepare("INSERT INTO rings (id, user_id, pattern, status, requested_at, note, rhythm) VALUES (?, ?, ?, 'pending', ?, ?, ?)")
+    .bind(id, user.id, pattern, Date.now(), note, taps ? JSON.stringify(taps) : null)
     .run();
 
+  // A rhythm travels as its compiled swings, inside the signed pattern, so they
+  // can't be changed on the way.
+  const haPattern = pattern === "rhythm" && taps ? rhythmPattern(compileRhythm(taps)) : pattern;
   // `from`, `notify` and `note` only shape HA's notification to Jan (friends' rings
   // get one, with reaction buttons); they're display data, outside the signature.
-  const failure = await callHa(env, pattern, id, { from: user.name, notify: user.role === "friend", ...(note ? { note } : {}) });
+  const failure = await callHa(env, haPattern, id, { from: user.name, notify: user.role === "friend", ...(note ? { note } : {}) });
 
   if (failure) {
     await env.DB.batch([
@@ -152,9 +165,10 @@ export async function resolveRing(
   if (status === "denied" && reason === "asleep") {
     const { wake_queue_max } = await getSettings(env);
     // Joins the queue only while there's room; atomic, so concurrent denials can't overfill it.
+    // Tap rhythms don't queue: the wake-up medley only plays profiles.
     await env.DB.prepare(
       `UPDATE rings SET queued = 1, message = COALESCE(message || ' ', '') || 'Queued for when Jan wakes up ⏰'
-       WHERE id = ?1 AND (SELECT COUNT(*) FROM rings WHERE queued = 1) < ?2`,
+       WHERE id = ?1 AND pattern != 'rhythm' AND (SELECT COUNT(*) FROM rings WHERE queued = 1) < ?2`,
     )
       .bind(ringId, wake_queue_max)
       .run();

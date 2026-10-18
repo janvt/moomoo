@@ -143,6 +143,42 @@ describe("ringing", () => {
     }
   });
 
+  it("sends her tap rhythm to HA as signed swings, and keeps the taps", async () => {
+    const { cookie } = await makeUser("f-rhythm");
+    const taps = [
+      { t: 5000, d: 50 },
+      { t: 6000, d: 600 },
+    ];
+    const res = await call(cookie, "POST", "/api/ring/rhythm", { taps, note: "boom" });
+    expect(res.status).toBe(202);
+    const { ring }: any = await res.json();
+    expect(ring).toMatchObject({ pattern: "rhythm", status: "pending", note: "boom" });
+    expect(JSON.parse(ring.rhythm)).toEqual([
+      { t: 0, d: 50 },
+      { t: 1000, d: 600 },
+    ]);
+    const { pattern, ts, sig } = haCalls[0].body;
+    expect(pattern).toMatch(/^rhythm:35-\d+,80-0$/);
+    expect(sig).toBe(await ringSignature(env.HA_RING_SECRET, ts, pattern, ring.id));
+  });
+
+  it("refuses rhythms that aren't one, before they reach HA", async () => {
+    const { cookie } = await makeUser("f-rhythm-bad");
+    for (const taps of [undefined, [], [{ t: 0, d: 10 }], [{ t: 0, d: 10 }, { t: 20_000, d: 10 }]]) {
+      const res = await call(cookie, "POST", "/api/ring/rhythm", { taps });
+      expect(res.status).toBe(400);
+    }
+    expect(haCalls).toHaveLength(0);
+  });
+
+  it("doesn't queue a rhythm for the wake-up medley", async () => {
+    const { cookie } = await makeUser("f-rhythm-asleep");
+    const { ring }: any = await (await call(cookie, "POST", "/api/ring/rhythm", { taps: [{ t: 0, d: 50 }, { t: 400, d: 50 }] })).json();
+    await haPush({ type: "ring_result", ring_id: ring.id, status: "denied", reason: "asleep", message: "Jan is asleep." });
+    const after: any = await (await call(cookie, "GET", `/api/rings/${ring.id}`)).json();
+    expect(after.ring).toMatchObject({ status: "denied", queued: null, message: "Jan is asleep." });
+  });
+
   it("marks the ring failed when the webhook call fails", async () => {
     const { cookie } = await makeUser("f-fail");
     haStatus = 500;

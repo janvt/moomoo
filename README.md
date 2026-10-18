@@ -76,6 +76,16 @@ Rings HA denies because Jan is asleep aren't lost. They join a queue (at most `w
 - **Failure handling.** If HA denies the medley (muted, back asleep, offline, mid-swing), its rings **fail**, with HA's reason ("Wake-up medley denied: …"). If the request never reaches HA, or HA starts but never finishes, the unplayed rings return to the queue (after 10 minutes in the second case). Played rings keep reason `asleep`, so they still count as "tried while Jan slept" and earn audacity points in the terror factor.
 - **HA ring automation mode.** It runs in `parallel` mode so a long medley doesn't hold up new webhooks.
 
+### Tap rhythms 🥁
+
+Under the profile buttons, "🥁 Tap a rhythm" opens a tap pad. She taps a rhythm (2–40 taps within 15 s); a longer press means a bigger swing. ▶ Preview plays it on her phone as cowbell clonks, and the history has a ▶ to replay any rhythm ring.
+
+- **The page** sends `POST /api/ring/rhythm {taps: [{t, d}], note}`: ms since the first tap, ms held. The ring is stored with pattern `rhythm` and the taps in `rings.rhythm`.
+- **The Worker** ([`src/lib/rhythm.ts`](src/lib/rhythm.ts)) compiles the taps into swings: each hit swings out to alternating sides, sized 35–80 steps by press length. The clapper strikes as the bell turns, so the travel time is taken off the wait before each hit. Taps faster than the bell can swing land a little late. The swings go to HA inside the signed pattern: `rhythm:amp-gap,amp-gap,…`.
+- **HA** checks the format and calls `esphome.moomoo_rhythm` with the amplitude and gap lists. Only the C6 Zero has that action; with the dev board selected, rhythms are denied.
+- **The firmware's `rhythm` script** clamps everything again (hit count, amplitudes, gaps, total length) and plays it at fixed `rhythm_speed` / `rhythm_accel`. Those substitutions are mirrored in `RHYTHM` in `src/lib/rhythm.ts`; keep them in sync.
+- Rhythms aren't queued for the wake-up medley: while Jan sleeps they're just denied.
+
 ### Global mute 🔇
 
 `input_boolean.moomoo_mute` in HA silences everything: rings from moomoo.ing are denied first thing, before the sleep check, with reason `muted`. That means muted rings aren't queued, and a medley started while muted fails. `script.moomoo_ring` and `script.moomoo_chaos` also stop when it's on, unless called with `ignore_mute: true`. The dashboard tiles pass that, so Jan can still ring the bell by hand while friends can't; the webhook never does. HA includes the mute in its state updates, and the site shows a "🔇 MooMoo is on mute" pill. Put an optional reason in `input_text.moomoo_mute_reason` ("Zoom call until 3", max 100 characters). It's shown under the pill and in the denial message while muted, and hidden once unmuted. HA leaves the text in place, so clear it or overwrite it next time. After 90 minutes on mute, HA sends you a reminder (tagged `moomoo-mute-reminder`) with a 🔔 Unmute button. The reminder clears itself once the bell is unmuted. The ESPHome "Play tuning" button talks to the device directly and isn't covered.
