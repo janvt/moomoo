@@ -30,12 +30,12 @@ describe("tap rhythms", () => {
       { t: 1100, d: 50 }, // faster than the bell can swing
     ];
     const steps = compileRhythm(taps);
-    expect(steps.map((s) => s.amp)).toEqual([15, 15, 15]);
-    // 30 steps at 8000 steps/s² never reaches full speed: 2 × √(30 / 8000) s ≈ 122 ms.
-    expect(steps[0].gap).toBe(1000 - 122);
+    expect(steps.map((s) => s.amp)).toEqual([35, 35, 35]);
+    // 70 steps at 8000 steps/s² never reaches full speed: 2 × √(70 / 8000) s ≈ 187 ms.
+    expect(steps[0].gap).toBe(1000 - 187);
     expect(steps[1].gap).toBe(0); // can't be early, lands a little late
     expect(steps[2].gap).toBe(0);
-    expect(rhythmPattern(steps)).toBe("rhythm:15-878,15-0,15-0");
+    expect(rhythmPattern(steps)).toBe("rhythm:35-813,35-0,35-0");
     // First swing out, two swings across, back to centre, plus settles.
     expect(rhythmDurationMs(steps)).toBeGreaterThan(1100);
     expect(rhythmDurationMs(steps)).toBeLessThan(2000);

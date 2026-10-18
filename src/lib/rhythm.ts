@@ -16,8 +16,8 @@ export const RHYTHM = {
   /** Firmware substitutions rhythm_speed / rhythm_accel / rhythm_amp_min / rhythm_amp_max / rhythm_max_hits. */
   speed: 1200,
   accel: 8000,
-  ampMin: 15,
-  ampMax: 70,
+  ampMin: 35,
+  ampMax: 80,
   maxHits: 40,
   /** Longest rhythm she may tap, first to last tap. */
   maxSpanMs: 15_000,

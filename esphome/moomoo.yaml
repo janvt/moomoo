@@ -12,8 +12,8 @@ substitutions:
   # src/lib/rhythm.ts to time the hits; keep them in sync.
   rhythm_speed: "1200"
   rhythm_accel: "8000"
-  rhythm_amp_min: "15"
-  rhythm_amp_max: "70"
+  rhythm_amp_min: "35"
+  rhythm_amp_max: "80"
   rhythm_max_hits: "40"
 
 esphome:

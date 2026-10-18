@@ -158,7 +158,7 @@ describe("ringing", () => {
       { t: 1000, d: 600 },
     ]);
     const { pattern, ts, sig } = haCalls[0].body;
-    expect(pattern).toMatch(/^rhythm:15-\d+,70-0$/);
+    expect(pattern).toMatch(/^rhythm:35-\d+,80-0$/);
     expect(sig).toBe(await ringSignature(env.HA_RING_SECRET, ts, pattern, ring.id));
   });
 

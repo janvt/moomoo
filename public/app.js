@@ -428,7 +428,7 @@ async function bellView() {
 // ---------- tap rhythm ----------
 // She taps a rhythm on the pad; the bell plays it back, one swing per tap.
 // Longer presses mean bigger swings. Mirrors src/lib/rhythm.ts.
-const RHYTHM = { maxHits: 40, maxSpanMs: 15_000, softMs: 80, hardMs: 500, ampMin: 15, ampMax: 70, speed: 1200, accel: 8000 };
+const RHYTHM = { maxHits: 40, maxSpanMs: 15_000, softMs: 80, hardMs: 500, ampMin: 35, ampMax: 80, speed: 1200, accel: 8000 };
 const tapStrength = (d) => Math.min(1, Math.max(0, (d - RHYTHM.softMs) / (RHYTHM.hardMs - RHYTHM.softMs)));
 const tapAmp = (d) => RHYTHM.ampMin + tapStrength(d) * (RHYTHM.ampMax - RHYTHM.ampMin);
 /** ms the bell needs to swing `d` steps. */
