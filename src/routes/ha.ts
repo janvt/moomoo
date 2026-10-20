@@ -73,8 +73,8 @@ ha.post("/events", async (c) => {
       stmts.push(audit(c.env, null, "ha.back", { quiet_since: prev.updated_at, gap_ms: now - prev.updated_at }));
     }
     await c.env.DB.batch(stmts);
-    // Jan woke up (or the bell came back while he's awake): play the wake-up queue.
-    if (e.sleep === false) c.executionCtx.waitUntil(maybePlayWakeQueue(c.env));
+    // Jan woke up or came home (or the bell came back): play the queue if he's awake and home.
+    if (e.sleep === false || e.home === true) c.executionCtx.waitUntil(maybePlayWakeQueue(c.env));
     return c.json({ ok: true });
   }
 

@@ -52,7 +52,7 @@ Everything is computed from the database on request. Days and hours are counted 
 
 Inputs beyond the `rings` table:
 - Site refusals are logged as `ring.refused` in `audit_log`.
-- HA sends a `reason` code with each denial (`asleep`, `offline`, `swinging`, `misconfigured`, `unknown_pattern`), stored in `rings.reason`.
+- HA sends a `reason` code with each denial (`asleep`, `away`, `offline`, `swinging`, `misconfigured`, `unknown_pattern`), stored in `rings.reason`.
 - When an HA push arrives after more than 30 minutes of silence, the gap is logged as `ha.back`.
 
 ### Reaction storm
@@ -69,10 +69,10 @@ When Jan reacts, from the site or from his HA notification, the friend gets a We
 
 ### Wake-up medley ⏰
 
-Rings HA denies because Jan is asleep aren't lost. They join a queue (at most `wake_queue_max`, 10 by default, set under Rules in the Barn office; 0 turns it off), and her history shows "queued ⏰".
+Rings HA denies because Jan is asleep, or out (`away`: `device_tracker.iphone` is anywhere but home), aren't lost. They join a queue (at most `wake_queue_max`, 10 by default, set under Rules in the Barn office; 0 turns it off), and her history shows "queued ⏰".
 
-- **When Jan wakes up** (`input_boolean.awake` turns on), HA's state push makes the site send one signed medley request, `pattern: "medley:tinkle,loud,…"`, in the order she rang. The list is part of the signed pattern. The same check also runs on page loads and from the hourly cron, in case a push was missed.
-- **HA plays them one after another,** waiting until the Ringing sensor says each one has finished. `timer.moomoo_medley` keeps other rings out of the gaps. A ring that never moves isn't reported and goes back in the queue. After each ring HA sends a signed `medley_progress` event. The site then marks that ring as rung, with "Played in the wake-up medley ⏰", and pushes to whoever queued it: "Jan's up! Your loud ring just played (2 of 3)".
+- **When Jan is awake and home** (`input_boolean.awake` turns on, or his phone arrives home), HA's state push makes the site send one signed medley request, `pattern: "medley:tinkle;loud;rhythm:35-420,80-0;…"`, in the order she rang. Items are `;`-separated because a tap rhythm's compiled swings contain commas. An unknown home state doesn't hold the medley back. The list is part of the signed pattern. The same check also runs on page loads and from the hourly cron, in case a push was missed.
+- **HA plays them one after another,** waiting until the Ringing sensor says each one has finished. `timer.moomoo_medley` keeps other rings out of the gaps. A ring that never moves isn't reported and goes back in the queue. After each ring HA sends a signed `medley_progress` event. The site then marks that ring as rung, with "Played in the wake-up medley ⏰" (or "Played when Jan got home 🏠" for rings tried while he was out), and pushes to whoever queued it: "Jan's up! Your loud ring just played (2 of 3)" or "Jan's home! …".
 - **Failure handling.** If HA denies the medley (muted, back asleep, offline, mid-swing), its rings **fail**, with HA's reason ("Wake-up medley denied: …"). If the request never reaches HA, or HA starts but never finishes, the unplayed rings return to the queue (after 10 minutes in the second case). Played rings keep reason `asleep`, so they still count as "tried while Jan slept" and earn audacity points in the terror factor.
 - **HA ring automation mode.** It runs in `parallel` mode so a long medley doesn't hold up new webhooks.
 
@@ -84,7 +84,7 @@ Under the profile buttons, "🥁 Tap a rhythm" opens a tap pad. She taps a rhyth
 - **The Worker** ([`src/lib/rhythm.ts`](src/lib/rhythm.ts)) compiles the taps into swings: each hit swings out to alternating sides, sized 35–80 steps by press length. The clapper strikes as the bell turns, so the travel time is taken off the wait before each hit. Taps faster than the bell can swing land a little late. The swings go to HA inside the signed pattern: `rhythm:amp-gap,amp-gap,…`.
 - **HA** checks the format and calls `esphome.moomoo_rhythm` with the amplitude and gap lists. Only the C6 Zero has that action; with the dev board selected, rhythms are denied.
 - **The firmware's `rhythm` script** clamps everything again (hit count, amplitudes, gaps, total length) and plays it at fixed `rhythm_speed` / `rhythm_accel`. Those substitutions are mirrored in `RHYTHM` in `src/lib/rhythm.ts`; keep them in sync.
-- Rhythms aren't queued for the wake-up medley: while Jan sleeps they're just denied.
+- Rhythms queue like any ring while Jan sleeps or is out, and play in the medley as their compiled swings.
 
 ### Global mute 🔇
 
