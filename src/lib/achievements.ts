@@ -289,6 +289,14 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: "early_bird", emoji: "🐓", name: "Early Bird", description: "Ring between 5 and 6 a.m.", tier: "silver", check: someRung((z) => z.h === 5) },
   { id: "sleep_disturber", emoji: "😴", name: "Sleep Disturber", description: "Try 5 times while Jan sleeps.", tier: "silver", ...atLeast(5, (c) => reasonCount(c, "asleep")) },
   { id: "alarm_clock", emoji: "⏰", name: "Human Alarm Clock", description: "Have a ring played in Jan's wake-up medley.", tier: "silver", check: (c) => medleySizes(c).length > 0 },
+  {
+    id: "welcome_home",
+    emoji: "🏠",
+    name: "Welcome Home Committee",
+    description: "Have a ring waiting for Jan when he gets home.",
+    tier: "silver",
+    check: (c) => rung(c).some((r) => r.reason === "away" && r.medley_id),
+  },
   { id: "creature_of_habit", emoji: "📅", name: "Creature of Habit", description: "Ring 7 days in a row.", tier: "silver", ...atLeast(7, longestStreak) },
   { id: "barn_door", emoji: "🚧", name: "Barn Door Enthusiast", description: "Get turned away by the barn door 10 times.", tier: "silver", ...atLeast(10, (c) => c.refusals.length) },
   {

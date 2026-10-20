@@ -171,12 +171,12 @@ describe("ringing", () => {
     expect(haCalls).toHaveLength(0);
   });
 
-  it("doesn't queue a rhythm for the wake-up medley", async () => {
+  it("queues a rhythm for the wake-up medley like any ring", async () => {
     const { cookie } = await makeUser("f-rhythm-asleep");
     const { ring }: any = await (await call(cookie, "POST", "/api/ring/rhythm", { taps: [{ t: 0, d: 50 }, { t: 400, d: 50 }] })).json();
     await haPush({ type: "ring_result", ring_id: ring.id, status: "denied", reason: "asleep", message: "Jan is asleep." });
     const after: any = await (await call(cookie, "GET", `/api/rings/${ring.id}`)).json();
-    expect(after.ring).toMatchObject({ status: "denied", queued: null, message: "Jan is asleep." });
+    expect(after.ring).toMatchObject({ status: "denied", queued: 1, message: "Jan is asleep. Queued for when Jan wakes up ⏰" });
   });
 
   it("marks the ring failed when the webhook call fails", async () => {

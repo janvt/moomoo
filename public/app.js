@@ -236,7 +236,11 @@ async function bellView() {
       h("span", { class: "pill" }, s.last_ring ? `Last rung ${ago(s.last_ring.at)} (${s.last_ring.pattern})` : "Never rung"),
       muted
         ? h("p", { class: "muted small" }, s.mute_reason ? `Jan says: “${s.mute_reason}”. Rings are refused until he unmutes.` : "Jan hit the big snooze button. Rings are refused until he unmutes.")
-        : s.sleep && !s.stale && h("p", { class: "muted small" }, "The barn will probably say no right now. You can still try."),
+        : s.stale
+          ? null
+          : s.sleep
+            ? h("p", { class: "muted small" }, "Jan's asleep: your ring waits and plays when he wakes up ⏰")
+            : s.home === false && h("p", { class: "muted small" }, "Jan's out: your ring waits and plays when he gets home 🏠"),
       ].filter(Boolean),
     );
   }

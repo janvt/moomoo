@@ -162,15 +162,17 @@ export async function resolveRing(
     .run();
   if (res.meta.changes !== 1) return resolveMedley(env, ringId, status, message);
 
-  if (status === "denied" && reason === "asleep") {
+  // Jan asleep or out: the ring waits in the queue and plays in a medley once
+  // he's awake and home.
+  if (status === "denied" && (reason === "asleep" || reason === "away")) {
     const { wake_queue_max } = await getSettings(env);
+    const note = reason === "asleep" ? "Queued for when Jan wakes up ⏰" : "Queued for when Jan gets home 🏠";
     // Joins the queue only while there's room; atomic, so concurrent denials can't overfill it.
-    // Tap rhythms don't queue: the wake-up medley only plays profiles.
     await env.DB.prepare(
-      `UPDATE rings SET queued = 1, message = COALESCE(message || ' ', '') || 'Queued for when Jan wakes up ⏰'
-       WHERE id = ?1 AND pattern != 'rhythm' AND (SELECT COUNT(*) FROM rings WHERE queued = 1) < ?2`,
+      `UPDATE rings SET queued = 1, message = COALESCE(message || ' ', '') || ?3
+       WHERE id = ?1 AND (SELECT COUNT(*) FROM rings WHERE queued = 1) < ?2`,
     )
-      .bind(ringId, wake_queue_max)
+      .bind(ringId, wake_queue_max, note)
       .run();
   }
   return true;

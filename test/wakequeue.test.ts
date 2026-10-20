@@ -69,7 +69,7 @@ describe("wake-up medley", () => {
     await settle();
     expect(haCalls).toHaveLength(1);
     const m = haCalls[0];
-    expect(m.pattern).toBe("medley:loud,obnoxious");
+    expect(m.pattern).toBe("medley:loud;obnoxious");
     expect(m.sig).toBe(await ringSignature(env.HA_RING_SECRET, m.ts, m.pattern, m.ring_id));
     expect((await row(a)).medley_id).toBe(m.ring_id);
 
@@ -143,6 +143,33 @@ describe("wake-up medley", () => {
     await env.DB.prepare("UPDATE device_state SET sleep = 0, online = 0").run();
     expect(await maybePlayWakeQueue(env)).toBeNull();
     expect(haCalls).toHaveLength(0);
+  });
+
+  it("queues rings while Jan is out and plays them when he gets home, rhythms included", async () => {
+    await env.DB.prepare("UPDATE device_state SET sleep = 0, home = 0").run();
+    const { cookie } = await makeUser("w-away");
+    const { ring: loud }: any = await (await call(cookie, "POST", "/api/ring", { pattern: "loud" })).json();
+    await haPush({ type: "ring_result", ring_id: loud.id, status: "denied", reason: "away", message: "Jan's out. The cow is guarding an empty barn." });
+    const { ring: beat }: any = await (await call(cookie, "POST", "/api/ring/rhythm", { taps: [{ t: 0, d: 50 }, { t: 1000, d: 600 }] })).json();
+    await haPush({ type: "ring_result", ring_id: beat.id, status: "denied", reason: "away", message: "Jan's out." });
+    expect(await row(loud.id)).toMatchObject({ queued: 1, message: "Jan's out. The cow is guarding an empty barn. Queued for when Jan gets home 🏠" });
+    expect((await row(beat.id)).queued).toBe(1);
+
+    // Still out: nothing plays.
+    haCalls = [];
+    expect(await maybePlayWakeQueue(env)).toBeNull();
+
+    // Home: one medley with the profile and the compiled rhythm, ";"-separated.
+    await haPush({ type: "state", sleep: false, home: true, online: true });
+    await settle();
+    expect(haCalls).toHaveLength(1);
+    const m = haCalls[0];
+    expect(m.pattern).toMatch(/^medley:loud;rhythm:35-\d+,80-0$/);
+    expect(m.sig).toBe(await ringSignature(env.HA_RING_SECRET, m.ts, m.pattern, m.ring_id));
+
+    await haPush({ type: "ring_result", ring_id: m.ring_id, status: "rung" });
+    await haPush({ type: "medley_progress", medley_id: m.ring_id, index: 1 });
+    expect(await row(beat.id)).toMatchObject({ status: "rung", message: "Played when Jan got home 🏠" });
   });
 
   it("does nothing when the queue is switched off", async () => {
