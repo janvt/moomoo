@@ -64,13 +64,13 @@ api:
                   id: ring
                   # Clamped to the hard limits in common/ring_limits.yaml, whatever HA
                   # sends; a NaN or infinite speed or acceleration becomes the slowest.
-                  swings: !lambda return std::clamp(swings, 0, ${ring_swings_max});
-                  amplitude: !lambda return std::clamp(amplitude, -${ring_amp_max}, ${ring_amp_max});
+                  swings: !lambda return std::clamp<int>(swings, 0, ${ring_swings_max});
+                  amplitude: !lambda return std::clamp<int>(amplitude, -${ring_amp_max}, ${ring_amp_max});
                   speed: !lambda |-
                     return std::isfinite(speed) ? std::clamp<float>(speed, ${ring_speed_min}, ${ring_speed_max}) : ${ring_speed_min};
                   accel: !lambda |-
                     return std::isfinite(accel) ? std::clamp<float>(accel, ${ring_accel_min}, ${ring_accel_max}) : ${ring_accel_min};
-                  pause_ms: !lambda return std::clamp(pause_ms, 0, ${ring_pause_max});
+                  pause_ms: !lambda return std::clamp<int>(pause_ms, 0, ${ring_pause_max});
 
     # Chaos mode: every swing gets its own random amplitude, speed,
     # acceleration and pause. Called as esphome.moomoo_chaos.
