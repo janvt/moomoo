@@ -365,6 +365,22 @@ globals:
   - id: rhythm_i
     type: int
     initial_value: '0'
+# The ring script's parameters after clamping to the tuning sliders' ranges.
+  - id: ring_swings
+    type: int
+    initial_value: '0'
+  - id: ring_amp
+    type: int
+    initial_value: '0'
+  - id: ring_speed
+    type: float
+    initial_value: '100'
+  - id: ring_accel
+    type: float
+    initial_value: '250'
+  - id: ring_pause
+    type: int
+    initial_value: '0'
 
 # Tuning sliders: dial in a profile live, play it with "Play tuning",
 # then copy the values into the profile table in Home Assistant.
@@ -618,19 +634,28 @@ script:
       accel: float
       pause_ms: int
     then:
-      # Estimate the ring's length from the trapezoidal move profile, and refuse
-      # rings that wouldn't finish well inside the driver watchdog's cap.
+      # Hard limits first, whatever HA sends: the tuning sliders' ranges, which
+      # every profile stays inside. Then estimate the ring's length from the
+      # trapezoidal move profile, and refuse rings that wouldn't finish well
+      # inside the driver watchdog's cap.
       - lambda: |-
-          const float v = std::max(speed, 1.0f), a = std::max(accel, 1.0f);
+          // A NaN or infinite speed/acceleration falls back to the slowest setting.
+          auto lim = [](float x, float lo, float hi) { return std::isfinite(x) ? std::clamp(x, lo, hi) : lo; };
+          id(ring_swings) = std::clamp(swings, 0, 20);
+          id(ring_amp) = std::clamp(amplitude, -250, 250);
+          id(ring_speed) = lim(speed, 100.0f, 3000.0f);
+          id(ring_accel) = lim(accel, 250.0f, 30000.0f);
+          id(ring_pause) = std::clamp(pause_ms, 0, 1000);
+          const float v = id(ring_speed), a = id(ring_accel);
           auto move_s = [&](float d) {
             const float d_full = v * v / a;  // distance to reach full speed and stop again
             return d >= d_full ? d / v + v / a : 2.0f * sqrtf(d / a);
           };
-          const float amp = (float) std::abs(amplitude);
-          const int n = std::max(swings, 0);
+          const float amp = (float) std::abs(id(ring_amp));
+          const int n = id(ring_swings);
           // 0 -> +A, then 2n-1 full swings of 2A, then back to 0.
           float t = n > 0 ? 2.0f * move_s(amp) + (2 * n - 1) * move_s(2.0f * amp) : 0.0f;
-          t += 2.0f * n * std::max(pause_ms, 0) / 1000.0f + 0.35f;  // pauses, plus the 50 + 300 ms settles
+          t += 2.0f * n * id(ring_pause) / 1000.0f + 0.35f;  // pauses, plus the 50 + 300 ms settles
           id(ring_est_ms) = (uint32_t) (t * 1000.0f);
       - if:
           condition:
@@ -640,41 +665,41 @@ script:
                 level: WARN
                 format: "Ring rejected: %d swings x %d steps at %.0f steps/s, %d ms pauses would take ~%u ms (limit %d ms)."
                 args:
-                  - swings
-                  - amplitude
-                  - speed
-                  - pause_ms
+                  - id(ring_swings)
+                  - id(ring_amp)
+                  - id(ring_speed)
+                  - id(ring_pause)
                   - (unsigned) id(ring_est_ms)
                   - ${ring_max_ms}
           else:
             - stepper.set_speed:
                 id: bell
-                speed: !lambda return speed;
+                speed: !lambda return id(ring_speed);
             - stepper.set_acceleration:
                 id: bell
-                acceleration: !lambda return accel;
+                acceleration: !lambda return id(ring_accel);
             - stepper.set_deceleration:
                 id: bell
-                deceleration: !lambda return accel;
+                deceleration: !lambda return id(ring_accel);
             - switch.turn_on: driver_enable
             - delay: 50ms
             - repeat:
-                count: !lambda return swings;
+                count: !lambda return id(ring_swings);
                 then:
                   - stepper.set_target:
                       id: bell
-                      target: !lambda return amplitude;
+                      target: !lambda return id(ring_amp);
                   - wait_until:
                       condition:
                         lambda: return id(bell).has_reached_target();
-                  - delay: !lambda return (uint32_t) pause_ms;
+                  - delay: !lambda return (uint32_t) id(ring_pause);
                   - stepper.set_target:
                       id: bell
-                      target: !lambda return -amplitude;
+                      target: !lambda return -id(ring_amp);
                   - wait_until:
                       condition:
                         lambda: return id(bell).has_reached_target();
-                  - delay: !lambda return (uint32_t) pause_ms;
+                  - delay: !lambda return (uint32_t) id(ring_pause);
             - stepper.set_target:
                 id: bell
                 target: 0
