@@ -3,6 +3,10 @@
 substitutions:
   name: moomoo-dev
 
+# Hard limits for the ring action, shared with the other bell.
+packages:
+  ring_limits: !include common/ring_limits.yaml
+
 esphome:
   name: ${name}
   friendly_name: MooMoo Dev
@@ -41,11 +45,15 @@ api:
             then:
               - script.execute:
                   id: ring
-                  swings: !lambda return swings;
-                  amplitude: !lambda return amplitude;
-                  speed: !lambda return speed;
-                  accel: !lambda return accel;
-                  pause_ms: !lambda return pause_ms;
+                  # Clamped to the hard limits in common/ring_limits.yaml, whatever HA
+                  # sends; a NaN or infinite speed or acceleration becomes the slowest.
+                  swings: !lambda return std::clamp<int>(swings, 0, ${ring_swings_max});
+                  amplitude: !lambda return std::clamp<int>(amplitude, -${ring_amp_max}, ${ring_amp_max});
+                  speed: !lambda |-
+                    return std::isfinite(speed) ? std::clamp<float>(speed, ${ring_speed_min}, ${ring_speed_max}) : ${ring_speed_min};
+                  accel: !lambda |-
+                    return std::isfinite(accel) ? std::clamp<float>(accel, ${ring_accel_min}, ${ring_accel_max}) : ${ring_accel_min};
+                  pause_ms: !lambda return std::clamp<int>(pause_ms, 0, ${ring_pause_max});
 
     # Chaos mode: every swing gets its own random amplitude, speed,
     # acceleration and pause. Called as esphome.moomoo_chaos.
@@ -209,7 +217,7 @@ number:
     id: tune_swings
     name: "Tuning swings"
     min_value: 1
-    max_value: 20
+    max_value: ${ring_swings_max}
     step: 1
     initial_value: 3
     optimistic: true
@@ -220,7 +228,7 @@ number:
     name: "Tuning amplitude"
     unit_of_measurement: steps
     min_value: 10
-    max_value: 250
+    max_value: ${ring_amp_max}
     step: 5
     initial_value: 150       # ~4.4 steps per degree
     optimistic: true
@@ -230,8 +238,8 @@ number:
     id: tune_speed
     name: "Tuning speed"
     unit_of_measurement: steps/s
-    min_value: 100
-    max_value: 3000
+    min_value: ${ring_speed_min}
+    max_value: ${ring_speed_max}
     step: 50
     initial_value: 800
     optimistic: true
@@ -241,8 +249,8 @@ number:
     id: tune_accel
     name: "Tuning acceleration"
     unit_of_measurement: steps/s²
-    min_value: 250
-    max_value: 30000
+    min_value: ${ring_accel_min}
+    max_value: ${ring_accel_max}
     step: 250
     initial_value: 3000
     optimistic: true
@@ -253,7 +261,7 @@ number:
     name: "Tuning pause"
     unit_of_measurement: ms
     min_value: 0
-    max_value: 1000
+    max_value: ${ring_pause_max}
     step: 10
     initial_value: 50
     optimistic: true

@@ -1,0 +1,13 @@
+# Hard limits for esphome.<bell>_ring, shared by both bells (moomoo.yaml and
+# moomoo-dev.yaml include this file). The firmware clamps every value HA sends
+# to these, and the "Tuning …" sliders use them as their ranges. Changing a
+# limit takes a reflash of both bells; nothing in HA can raise them.
+# Every profile in HA's script.moomoo_ring stays inside these ranges.
+substitutions:
+  ring_swings_max: "20"
+  ring_amp_max: "250"          # steps out from centre, ~4.4 steps per degree
+  ring_speed_min: "100"        # steps/s
+  ring_speed_max: "3000"
+  ring_accel_min: "250"        # steps/s²
+  ring_accel_max: "30000"
+  ring_pause_max: "1000"       # ms at each turn
