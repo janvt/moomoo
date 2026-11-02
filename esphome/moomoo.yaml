@@ -15,6 +15,9 @@ substitutions:
   rhythm_amp_min: "35"
   rhythm_amp_max: "80"
   rhythm_max_hits: "40"
+  # Mic sample rate. The A-weighting filter is computed from it, so the two
+  # can't drift apart. Keep 8000 on this board; see the microphone.
+  mic_rate: "8000"
 
 # Hard limits for the ring action, shared with the other bell.
 packages:
@@ -213,41 +216,53 @@ microphone:
     adc_type: external
     i2s_din_pin: GPIO17     # SD (RX pin)
     channel: left
-    # 8 kHz, not 16: at the 1.024 MHz bit clock some SD bits were sampled at the
-    # wrong moment (15 dB of hiss). 512 kHz is clean, and 4 kHz bandwidth is
+    # 8 kHz, not 16. At 16 kHz (1.024 MHz bit clock) this board has a steady
+    # noise floor: retested 2026-11-02 with A-weighting, it read a flat
+    # 49-52 dB in a room a phone measured under 30 dBA. At 8 kHz (512 kHz
+    # clock) it is clean. The same INMP441 ran clean at 1.024 MHz on an
+    # ESP32-S3 with short jumpers, so the cause is on this board (C6, ESPHome's
+    # I2S driver, or the wiring here), not the mic. 4 kHz of bandwidth is
     # plenty for ring loudness.
-    sample_rate: 8000
+    sample_rate: ${mic_rate}
     bits_per_sample: 32bit
-    # We remove DC ourselves, together with the low-frequency filter below.
+    # We remove DC ourselves: the A-weighting filter below does it.
     correct_dc_offset: false
-    # Own level measurement instead of ESPHome's sound_level sensor, which
-    # measures the full band. The raw samples showed the quiet-room level is
-    # dominated by low-frequency energy (hum/rumble) that a phone's dBA reading
-    # ignores; the suspected cause of the ~36 dB "offset". So: 4th-order Butterworth
-    # high-pass at 200 Hz, then RMS and peak over 1 s. Runs in the mic task;
-    # results go to globals and are published from the main loop (interval).
+    # Own level measurement: A-weighting (IEC 61672), the curve a phone's dBA
+    # reading uses, then RMS and peak over 1 s. It removes the low-frequency
+    # energy behind the old ~36 dB "offset" (mostly 4-8 Hz infrasound, plus
+    # hum) and weights the rest like the ear. Built from its four high-pass
+    # corners (20.6, 20.6, 107.7, 737.9 Hz) with the bilinear transform and
+    # normalised to 0 dB at 1 kHz, so the 1 kHz calibration below still holds.
+    # Its two 12.2 kHz low-pass poles are left out: the bilinear transform
+    # would pull them down into the bell's band. Checked on a host against the
+    # IEC table: within 0.7 dB from 10 Hz to 3.5 kHz at 8 and 16 kHz.
+    # Runs in the mic task; results go to globals and are published from the
+    # main loop (interval).
     # Also drops the low byte: after its 24 bits the INMP441 lets SD float,
     # which reads as 0x7F.
     on_data:
       - lambda: |-
           static bool ready = false;
-          static float b0[2], b1[2], b2[2], a1[2], a2[2];
-          static float z1[2] = {0, 0}, z2[2] = {0, 0};
+          static float hb0[4], ha1[4], gain = 1.0f;
+          static float hx1[4] = {0, 0, 0, 0}, hy1[4] = {0, 0, 0, 0};
           static float dc = 0, prev = 0, pk = 0;
           static double sum_f = 0, sum_raw = 0;
           static uint32_t n = 0, zc = 0, last_ms = 0;
           if (!ready) {
-            const float w = 2.0f * (float) M_PI * 200.0f / 8000.0f;  // must match sample_rate
-            const float c = cosf(w), sn = sinf(w);
-            const float q[2] = {0.5411961f, 1.3065630f};  // Butterworth, 4th order
-            for (int k = 0; k < 2; k++) {
-              const float al = sn / (2.0f * q[k]), a0 = 1.0f + al;
-              b0[k] = (1.0f + c) / 2.0f / a0;
-              b1[k] = -(1.0f + c) / a0;
-              b2[k] = b0[k];
-              a1[k] = -2.0f * c / a0;
-              a2[k] = (1.0f - al) / a0;
+            const float fs = ${mic_rate}, k = 2.0f * fs;
+            const float corner[4] = {20.6f, 20.6f, 107.7f, 737.9f};
+            const float th = 2.0f * (float) M_PI * 1000.0f / fs;  // 1 kHz
+            float h1k = 1.0f;
+            for (int s = 0; s < 4; s++) {
+              // Bilinear transform of s / (s + w): y = b0 (x - x1) - a1 y1.
+              const float w = 2.0f * (float) M_PI * corner[s];
+              hb0[s] = k / (k + w);
+              ha1[s] = (w - k) / (k + w);
+              // |H| at 1 kHz: b0 |1 - e^-jth| / |1 + a1 e^-jth|.
+              h1k *= hb0[s] * 2.0f * sinf(th / 2.0f) /
+                     sqrtf(1.0f + 2.0f * ha1[s] * cosf(th) + ha1[s] * ha1[s]);
             }
+            gain = 1.0f / h1k;
             ready = true;
             last_ms = millis();
           }
@@ -262,12 +277,13 @@ microphone:
             if ((r >= 0) != (prev >= 0)) zc++;
             prev = r;
             float y = u;
-            for (int k = 0; k < 2; k++) {  // transposed direct form II biquads
-              const float o = b0[k] * y + z1[k];
-              z1[k] = b1[k] * y - a1[k] * o + z2[k];
-              z2[k] = b2[k] * y - a2[k] * o;
+            for (int s = 0; s < 4; s++) {  // first-order high-pass stages
+              const float o = hb0[s] * (y - hx1[s]) - ha1[s] * hy1[s];
+              hx1[s] = y;
+              hy1[s] = o;
               y = o;
             }
+            y *= gain;
             sum_f += (double) y * y;
             const float ay = fabsf(y);
             if (ay > pk) pk = ay;
@@ -282,7 +298,7 @@ microphone:
             id(mic_peak_dbfs) = peak_db;
             id(mic_fresh) = true;
             // Diagnostics at verbose level: unfiltered level and zero crossings.
-            ESP_LOGV("mic", "filtered rms %.1f / peak %.1f dBFS | unfiltered rms %.1f dBFS, %u zero crossings/s",
+            ESP_LOGV("mic", "A-weighted rms %.1f / peak %.1f dBFS | unfiltered rms %.1f dBFS, %u zero crossings/s",
                      rms_db, peak_db, raw_db, (unsigned) zc);
             sum_f = 0; sum_raw = 0; pk = 0; n = 0; zc = 0;
           }
@@ -298,9 +314,11 @@ interval:
           id(mic_rms).publish_state(id(mic_rms_dbfs));
 
 sensor:
-  # dBFS (decibels relative to full scale) + mic_offset = approx dB SPL
-  # (sound pressure level). Datasheet: -26 dBFS at 94 dB SPL, so 120;
-  # calibrate against a sound meter and change mic_offset.
+  # A-weighted dBFS (decibels relative to full scale) + mic_offset = dB(A)
+  # SPL (sound pressure level). Datasheet: -26 dBFS at 94 dB SPL for a sine,
+  # which with this plain-RMS dBFS would mean 123; the offset below was
+  # measured instead (1 kHz tone vs phone app), and A-weighting is 0 dB at
+  # 1 kHz, so that calibration carries over.
   - platform: template
     id: mic_peak
     name: "Mic peak"
