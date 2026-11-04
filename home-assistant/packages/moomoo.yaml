@@ -8,6 +8,9 @@
 #
 # Add the two secrets from secrets.example.yaml to <config>/secrets.yaml.
 #
+# Reads input_select.house_mode, which lives in HA rather than here: sleep and
+# away refuse rings (they queue on moomoo.ing); home and cleaning let them through.
+#
 # Depends on script.moomoo_ring ("MooMoo: ring profile"), which holds the ring
 # profiles and calls the chosen bell's esphome.<bell>_ring action. A copy lives in
 # home-assistant/scripts/ (with script.moomoo_chaos); the real ones are in HA's
@@ -163,9 +166,9 @@ automation:
           unknown_pattern
         {%- elif is_state('input_boolean.moomoo_mute', 'on') -%}
           muted
-        {%- elif is_state('input_boolean.awake', 'off') -%}
+        {%- elif is_state('input_select.house_mode', 'sleep') -%}
           asleep
-        {%- elif states('device_tracker.iphone') not in ['home', 'unknown', 'unavailable'] -%}
+        {%- elif is_state('input_select.house_mode', 'away') -%}
           away
         {%- elif 'script.moomoo_ring' not in states.script | map(attribute='entity_id') | list
               or probe not in states.binary_sensor | map(attribute='entity_id') | list -%}
@@ -347,8 +350,8 @@ automation:
                 message: ""
           # Tell Jan, with one button per reaction. Tapping one fires
           # mobile_app_notification_action, handled by "MooMoo: reaction" below.
-          # Only when Jan is home (his iPhone, not the iPad that never leaves).
-          - if: "{{ body.get('notify', false) is sameas true and is_state('device_tracker.iphone', 'home') }}"
+          # Only when Jan is home.
+          - if: "{{ body.get('notify', false) is sameas true and states('input_select.house_mode') in ['home', 'cleaning'] }}"
             then:
               - action: "{{ notify_action }}"
                 continue_on_error: true
@@ -478,19 +481,11 @@ automation:
     max: 3
     triggers:
       - trigger: state
-        entity_id: input_boolean.awake
+        entity_id: input_select.house_mode
       - trigger: state
         entity_id: input_boolean.moomoo_mute
       - trigger: state
         entity_id: input_text.moomoo_mute_reason
-      # Home/away only; moves between other zones don't matter. Jan's iPhone, not
-      # person.jan: the person also follows the iPad, which never leaves home.
-      - trigger: state
-        entity_id: device_tracker.iphone
-        to: home
-      - trigger: state
-        entity_id: device_tracker.iphone
-        from: home
       # Online/offline only; ignore the hall sensor flipping on/off while it swings.
       # Both bells, since the trigger can't follow input_select.moomoo_bell.
       - trigger: state
@@ -514,6 +509,8 @@ automation:
       probe: >-
         {{ 'binary_sensor.living_room_moomoo_bell_at_centre' if is_state('input_select.moomoo_bell', 'moomoo_dev')
            else 'binary_sensor.moomoo_bell_at_centre' }}
+      house_mode: "{{ states('input_select.house_mode') }}"
+      house_mode_known: "{{ house_mode not in ['unknown', 'unavailable'] }}"
     actions:
       - action: rest_command.moomoo_push
         continue_on_error: true
@@ -521,11 +518,11 @@ automation:
           ts: "{{ now().timestamp() | int }}"
           event:
             type: state
-            # Jan's helper is inverted: awake off means asleep.
-            sleep: "{{ is_state('input_boolean.awake', 'off') }}"
+            # null when HA doesn't know yet (e.g. right after a restart): the site keeps
+            # the last value, and a restart can't pass for Jan waking up or coming home.
+            sleep: "{{ house_mode == 'sleep' if house_mode_known else none }}"
             muted: "{{ is_state('input_boolean.moomoo_mute', 'on') }}"
             mute_reason: "{{ states('input_text.moomoo_mute_reason') if states('input_text.moomoo_mute_reason') not in ['unknown', 'unavailable'] else '' }}"
             # Only whether Jan is home, never where he is.
-            # null when HA doesn't know yet (e.g. right after a restart): the site keeps the last value.
-            home: "{{ is_state('device_tracker.iphone', 'home') if states('device_tracker.iphone') not in ['unknown', 'unavailable'] else none }}"
+            home: "{{ house_mode != 'away' if house_mode_known else none }}"
             online: "{{ states(probe) in ['on', 'off'] }}"
