@@ -319,9 +319,11 @@ sensor:
   # which with this plain-RMS dBFS would mean 123; the offset below was
   # measured instead (1 kHz tone vs phone app), and A-weighting is 0 dB at
   # 1 kHz, so that calibration carries over.
+  # These two update every second and stay on the device; HA gets the
+  # throttled copies further down.
   - platform: template
     id: mic_peak
-    name: "Mic peak"
+    internal: true
     unit_of_measurement: dB
     device_class: sound_pressure
     state_class: measurement
@@ -334,7 +336,7 @@ sensor:
   # peak sample says little, and peaks clip first.
   - platform: template
     id: mic_rms
-    name: "Mic average"
+    internal: true
     unit_of_measurement: dB
     device_class: sound_pressure
     state_class: measurement
@@ -345,6 +347,27 @@ sensor:
     on_value:
       - lambda: |-
           if (id(ringing).state && x > id(ring_loudest)) id(ring_loudest) = x;
+
+  # What HA sees: the room level every 10 s instead of every second, which
+  # cuts the recorder from ~173k to ~17k rows a day. Same names as the old
+  # sensors, so the entity IDs and their history carry over.
+  # throttle_average averages dB values, which reads a little under a true
+  # energy average (Leq). Fine for a room trend. For calibrating mic_offset,
+  # set it to 1s temporarily or watch the verbose log.
+  - platform: copy
+    source_id: mic_rms
+    name: "Mic average"
+    filters:
+      - throttle_average: 10s
+
+  # Loudest of each 10 one-second peaks.
+  - platform: copy
+    source_id: mic_peak
+    name: "Mic peak"
+    filters:
+      - max:
+          window_size: 10
+          send_every: 10
 
   - platform: template
     id: last_ring_loudness
