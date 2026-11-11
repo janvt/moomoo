@@ -9,7 +9,9 @@
 # Add the two secrets from secrets.example.yaml to <config>/secrets.yaml.
 #
 # Reads input_select.house_mode, which lives in HA rather than here: sleep and
-# away refuse rings (they queue on moomoo.ing); home and cleaning let them through.
+# away refuse rings (they queue on moomoo.ing); home and cleaning let them through,
+# but only once Jan is inside (input_boolean.moomoo_jan_inside, set when the Nuki
+# lock.schmatzknauf locks behind him).
 #
 # Depends on script.moomoo_ring ("MooMoo: ring profile"), which holds the ring
 # profiles and calls the chosen bell's esphome.<bell>_ring action. A copy lives in
@@ -52,6 +54,14 @@ input_boolean:
   moomoo_mute:
     name: MooMoo mute
     icon: mdi:bell-off
+  # Jan is actually inside, not just in the home zone. The iPhone enters the zone
+  # about two minutes before the door opens, so house_mode turns "home" too early
+  # for the welcome-home medley. Turned on by "MooMoo: Jan is inside" once the
+  # Nuki has locked again behind him; off whenever house_mode is away.
+  # No initial value, so it survives restarts.
+  moomoo_jan_inside:
+    name: MooMoo Jan inside
+    icon: mdi:door-closed-lock
 
 input_text:
   # Optional free text shown on moomoo.ing while muted ("Zoom call until 3").
@@ -168,7 +178,8 @@ automation:
           muted
         {%- elif is_state('input_select.house_mode', 'sleep') -%}
           asleep
-        {%- elif is_state('input_select.house_mode', 'away') -%}
+        {%- elif is_state('input_select.house_mode', 'away')
+              or is_state('input_boolean.moomoo_jan_inside', 'off') -%}
           away
         {%- elif 'script.moomoo_ring' not in states.script | map(attribute='entity_id') | list
               or probe not in states.binary_sensor | map(attribute='entity_id') | list -%}
@@ -351,7 +362,8 @@ automation:
           # Tell Jan, with one button per reaction. Tapping one fires
           # mobile_app_notification_action, handled by "MooMoo: reaction" below.
           # Only when Jan is home.
-          - if: "{{ body.get('notify', false) is sameas true and states('input_select.house_mode') in ['home', 'cleaning'] }}"
+          - if: "{{ body.get('notify', false) is sameas true and states('input_select.house_mode') in ['home', 'cleaning']
+                    and not is_state('input_boolean.moomoo_jan_inside', 'off') }}"
             then:
               - action: "{{ notify_action }}"
                 continue_on_error: true
@@ -474,6 +486,72 @@ automation:
               data:
                 tag: moomoo-mute-reminder
 
+  - id: moomoo_jan_inside
+    alias: "MooMoo: Jan is inside"
+    description: >-
+      Drives input_boolean.moomoo_jan_inside. Off as soon as house_mode is away.
+      When house_mode comes back from away (the iPhone entering the zone), waits
+      for the Nuki to lock and stay locked for 30 s, i.e. Jan is in and the door
+      is shut behind him, then turns it on, which plays the queued rings. If the
+      lock never locks (Jan leaves it open, or house_mode was set by hand) it
+      turns on after 10 minutes anyway, as before this existed.
+    # Restart: leaving again mid-wait cancels the pending arrival.
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: input_select.house_mode
+        to: away
+        id: left
+      - trigger: state
+        entity_id: input_select.house_mode
+        from: away
+        not_to: [unavailable, unknown]
+        id: arrived
+      # A restart drops a pending wait; don't leave the flag stuck off.
+      - trigger: homeassistant
+        event: start
+        id: start
+    actions:
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: input_select.house_mode
+                state: away
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.moomoo_jan_inside
+          - conditions:
+              - condition: trigger
+                id: arrived
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.moomoo_jan_inside
+              # A fresh lock, not the "locked" it has been in since he left.
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: lock.schmatzknauf
+                    to: locked
+                    for:
+                      seconds: 30
+                timeout:
+                  minutes: 10
+                continue_on_timeout: true
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.moomoo_jan_inside
+          - conditions:
+              - condition: trigger
+                id: start
+              - condition: state
+                entity_id: input_boolean.moomoo_jan_inside
+                state: "off"
+            sequence:
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.moomoo_jan_inside
+
   - id: moomoo_push_state
     alias: "MooMoo: push state to moomoo.ing"
     description: Keeps the website's "online / asleep / home / muted" up to date.
@@ -484,6 +562,8 @@ automation:
         entity_id: input_select.house_mode
       - trigger: state
         entity_id: input_boolean.moomoo_mute
+      - trigger: state
+        entity_id: input_boolean.moomoo_jan_inside
       - trigger: state
         entity_id: input_text.moomoo_mute_reason
       # Online/offline only; ignore the hall sensor flipping on/off while it swings.
@@ -523,6 +603,9 @@ automation:
             sleep: "{{ house_mode == 'sleep' if house_mode_known else none }}"
             muted: "{{ is_state('input_boolean.moomoo_mute', 'on') }}"
             mute_reason: "{{ states('input_text.moomoo_mute_reason') if states('input_text.moomoo_mute_reason') not in ['unknown', 'unavailable'] else '' }}"
-            # Only whether Jan is home, never where he is.
-            home: "{{ house_mode != 'away' if house_mode_known else none }}"
+            # Only whether Jan is home, never where he is. "Home" means inside with the
+            # door locked behind him, so queued rings don't play from the stairwell.
+            home: >-
+              {{ (house_mode != 'away' and not is_state('input_boolean.moomoo_jan_inside', 'off'))
+                 if house_mode_known else none }}
             online: "{{ states(probe) in ['on', 'off'] }}"
