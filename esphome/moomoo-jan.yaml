@@ -1,0 +1,900 @@
+# Jan's MooMoo: ESP32-C6 board, a copy of moomoo.yaml with its own name and keys.
+# Dev board: moomoo-dev.yaml.
+substitutions:
+  name: moomoo-jan
+  # Hard cap on how long the stepper driver may stay enabled, whatever turned it
+  # on. The watchdog on driver_enable cuts it off after this.
+  driver_max_on_ms: "60000"
+  # Longest ring the ring script accepts (its own estimate). Kept below the cap
+  # so a legitimate ring never trips the watchdog.
+  ring_max_ms: "50000"
+  # Tap rhythms (moomoo.ing's tap pad). The Worker mirrors these in
+  # src/lib/rhythm.ts to time the hits; keep them in sync.
+  rhythm_speed: "1200"
+  rhythm_accel: "8000"
+  rhythm_amp_min: "35"
+  rhythm_amp_max: "80"
+  rhythm_max_hits: "40"
+  # Mic sample rate. The A-weighting filter is computed from it, so the two
+  # can't drift apart. Keep 8000 on this board; see the microphone.
+  mic_rate: "8000"
+
+# Hard limits for the ring action, shared with the other bell.
+packages:
+  ring_limits: !include common/ring_limits.yaml
+
+esphome:
+  name: ${name}
+  friendly_name: MooMoo Jan
+  on_boot:
+    priority: -100
+    then:
+      - microphone.capture: mic
+      - script.execute: home
+
+esp32:
+  board: esp32-c6-devkitc-1
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret moomoo_jan__encryption
+  actions:
+    # The ring engine. Home Assistant holds the named profiles and calls this
+    # as esphome.moomoo_ring with that profile's values.
+    - action: ring
+      variables:
+        swings: int
+        amplitude: int
+        speed: float
+        accel: float
+        pause_ms: int
+      then:
+        # ring and chaos both drive the stepper; never run them at once.
+        - if:
+            condition:
+              and:
+                - not:
+                    script.is_running: chaos
+                - not:
+                    script.is_running: rhythm
+            then:
+              - script.execute:
+                  id: ring
+                  # Clamped to the hard limits in common/ring_limits.yaml, whatever HA
+                  # sends; a NaN or infinite speed or acceleration becomes the slowest.
+                  swings: !lambda return std::clamp<int>(swings, 0, ${ring_swings_max});
+                  amplitude: !lambda return std::clamp<int>(amplitude, -${ring_amp_max}, ${ring_amp_max});
+                  speed: !lambda |-
+                    return std::isfinite(speed) ? std::clamp<float>(speed, ${ring_speed_min}, ${ring_speed_max}) : ${ring_speed_min};
+                  accel: !lambda |-
+                    return std::isfinite(accel) ? std::clamp<float>(accel, ${ring_accel_min}, ${ring_accel_max}) : ${ring_accel_min};
+                  pause_ms: !lambda return std::clamp<int>(pause_ms, 0, ${ring_pause_max});
+
+    # Chaos mode: every swing gets its own random amplitude, speed,
+    # acceleration and pause. Called as esphome.moomoo_chaos.
+    - action: chaos
+      variables:
+        duration_ms: int
+        max_amplitude: int
+      then:
+        - if:
+            condition:
+              and:
+                - not:
+                    script.is_running: ring
+                - not:
+                    script.is_running: rhythm
+            then:
+              - script.execute:
+                  id: chaos
+                  duration_ms: !lambda return duration_ms;
+                  max_amplitude: !lambda return max_amplitude;
+
+    # Tap rhythm: one swing per hit, alternating sides. amps[i] is how far
+    # (steps) hit i swings out, gaps[i] how long (ms) to wait at the turn before
+    # swinging into the next hit. Called as esphome.moomoo_rhythm.
+    - action: rhythm
+      variables:
+        amps: int[]
+        gaps: int[]
+      then:
+        - if:
+            condition:
+              and:
+                - not:
+                    script.is_running: ring
+                - not:
+                    script.is_running: chaos
+            then:
+              - script.execute:
+                  id: rhythm
+                  # API lists arrive as FixedVector<int32_t>; the script takes std::vector<int>.
+                  amps: !lambda |-
+                    std::vector<int> v;
+                    for (size_t i = 0; i < amps.size(); i++) v.push_back(amps[i]);
+                    return v;
+                  gaps: !lambda |-
+                    std::vector<int> v;
+                    for (size_t i = 0; i < gaps.size(); i++) v.push_back(gaps[i]);
+                    return v;
+
+ota:
+  - platform: esphome
+    encryption:   # reuses the api encryption key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # TODO: once it has a DHCP reservation, connect by IP like moomoo-dev:
+  # use_address: <ip>
+  ap:
+    ssid: "MooMoo Jan Fallback"
+    password: !secret moomoo_jan__ap_password
+
+captive_portal:
+
+# A4988 stepper driver (step/dir), v4 board: STEP GPIO2, DIR GPIO1, EN GPIO3.
+# Wiring: MS1 + MS2 to 3V3, MS3 unconnected -> 1/8 microstepping
+#   = 1600 steps per revolution (~4.4 steps per degree).
+# RST and SLP are both tied to 3V3, or the driver won't move.
+# A TMC2209 drops into the same socket later; with MS1/MS2 unconnected it
+# also runs 1/8, so none of the numbers below need to change.
+stepper:
+  - platform: a4988
+    id: bell
+    step_pin: GPIO2
+    dir_pin: GPIO1
+    max_speed: 800 steps/s       # defaults only; every ring sets its own
+    acceleration: 3000 steps/s^2
+    deceleration: 3000 steps/s^2
+
+# Driver EN pin is active-low (same on A4988 and TMC2209). Controlled manually so the motor holds
+# during a ring and goes limp afterwards (no heat, bell hangs at centre).
+# R1 (10k to 3V3) holds EN high, so the driver also stays off while the ESP boots.
+# Not exposed to HA: only the ring, chaos and test_turn scripts switch it on.
+# The watchdog hangs off the switch itself, so it covers every path that enables it.
+switch:
+  - platform: gpio
+    id: driver_enable
+    internal: true
+    restore_mode: ALWAYS_OFF
+    pin:
+      number: GPIO3
+      inverted: true
+    on_turn_on:
+      - script.execute: driver_watchdog
+    on_turn_off:
+      - script.stop: driver_watchdog
+
+# Optional: hall sensor to confirm the bell is at centre.
+binary_sensor:
+  - platform: gpio
+    id: hall_centre
+    name: "Bell at centre"
+    pin:
+      number: GPIO22
+      mode: INPUT_PULLUP
+      inverted: true
+
+  # On while any script is moving the bell (ring, chaos, test turn; "Play tuning"
+  # runs ring). HA uses it instead of guessing how long a profile takes.
+  - platform: template
+    id: ringing
+    name: "Ringing"
+    icon: mdi:bell-ring
+    lambda: return id(ring).is_running() || id(chaos).is_running() || id(test_turn).is_running() || id(rhythm).is_running();
+    # Track the loudest moment of each ring for "Last ring loudness".
+    on_press:
+      - lambda: id(ring_loudest) = -1000;
+    on_release:
+      - lambda: |-
+          if (id(ring_loudest) > -1000) id(last_ring_loudness).publish_state(id(ring_loudest));
+
+# INMP441 I2S (Inter-IC Sound) MEMS microphone breakout.
+# Measures how loud each ring is, and the room level.
+# 6-wire ribbon into female header J2 (N1-S1), order SCK, GND, SD, L/R, WS, VDD
+#   (grounds shield SCK and SD from each other).
+#   SCK -> TX pin (GPIO16) through R2 (100 ohm, damps ringing on the long cable),
+#   SD -> RX pin (GPIO17), WS -> GPIO14, VDD -> 3V3 (never 5 V),
+#   L/R -> GND on the board (left channel).
+# TX/RX are free: on the C6 the logger uses the USB port. The boot ROM prints
+# a few bytes on TX at power-up, which only clocks the mic briefly.
+i2s_audio:
+  - id: i2s_mic
+    i2s_bclk_pin: GPIO16    # SCK (TX pin)
+    i2s_lrclk_pin: GPIO14   # WS
+
+microphone:
+  - platform: i2s_audio
+    id: mic
+    i2s_audio_id: i2s_mic
+    adc_type: external
+    i2s_din_pin: GPIO17     # SD (RX pin)
+    channel: left
+    # 8 kHz, not 16. At 16 kHz (1.024 MHz bit clock) this board has a steady
+    # noise floor: retested 2026-11-02 with A-weighting, it read a flat
+    # 49-52 dB in a room a phone measured under 30 dBA. At 8 kHz (512 kHz
+    # clock) it is clean. The same INMP441 ran clean at 1.024 MHz on an
+    # ESP32-S3 with short jumpers, so the cause is on this board (C6, ESPHome's
+    # I2S driver, or the wiring here), not the mic. 4 kHz of bandwidth is
+    # plenty for ring loudness.
+    sample_rate: ${mic_rate}
+    bits_per_sample: 32bit
+    # We remove DC ourselves: the A-weighting filter below does it.
+    correct_dc_offset: false
+    # Own level measurement: A-weighting (IEC 61672), the curve a phone's dBA
+    # reading uses, then RMS and peak over 1 s. It removes the low-frequency
+    # energy behind the old ~36 dB "offset" (mostly 4-8 Hz infrasound, plus
+    # hum) and weights the rest like the ear. Built from its four high-pass
+    # corners (20.6, 20.6, 107.7, 737.9 Hz) with the bilinear transform and
+    # normalised to 0 dB at 1 kHz, so the 1 kHz calibration below still holds.
+    # Its two 12.2 kHz low-pass poles are left out: the bilinear transform
+    # would pull them down into the bell's band. Checked on a host against the
+    # IEC table: within 0.7 dB from 10 Hz to 3.5 kHz at 8 and 16 kHz.
+    # Runs in the mic task; results go to globals and are published from the
+    # main loop (interval).
+    # Also drops the low byte: after its 24 bits the INMP441 lets SD float,
+    # which reads as 0x7F.
+    on_data:
+      - lambda: |-
+          static bool ready = false;
+          static float hb0[4], ha1[4], gain = 1.0f;
+          static float hx1[4] = {0, 0, 0, 0}, hy1[4] = {0, 0, 0, 0};
+          static float dc = 0, prev = 0, pk = 0;
+          static double sum_f = 0, sum_raw = 0;
+          static uint32_t n = 0, zc = 0, last_ms = 0;
+          if (!ready) {
+            const float fs = ${mic_rate}, k = 2.0f * fs;
+            const float corner[4] = {20.6f, 20.6f, 107.7f, 737.9f};
+            const float th = 2.0f * (float) M_PI * 1000.0f / fs;  // 1 kHz
+            float h1k = 1.0f;
+            for (int s = 0; s < 4; s++) {
+              // Bilinear transform of s / (s + w): y = b0 (x - x1) - a1 y1.
+              const float w = 2.0f * (float) M_PI * corner[s];
+              hb0[s] = k / (k + w);
+              ha1[s] = (w - k) / (k + w);
+              // |H| at 1 kHz: b0 |1 - e^-jth| / |1 + a1 e^-jth|.
+              h1k *= hb0[s] * 2.0f * sinf(th / 2.0f) /
+                     sqrtf(1.0f + 2.0f * ha1[s] * cosf(th) + ha1[s] * ha1[s]);
+            }
+            gain = 1.0f / h1k;
+            ready = true;
+            last_ms = millis();
+          }
+          const size_t cnt = x.size() / 4;
+          for (size_t i = 0; i < cnt; i++) {
+            int32_t v;
+            memcpy(&v, x.data() + i * 4, 4);
+            const float u = (float) (v & ~0xFF) * (1.0f / 2147483648.0f);
+            dc += 0.0005f * (u - dc);  // slow DC tracker, only for the diagnostics
+            const float r = u - dc;
+            sum_raw += (double) r * r;
+            if ((r >= 0) != (prev >= 0)) zc++;
+            prev = r;
+            float y = u;
+            for (int s = 0; s < 4; s++) {  // first-order high-pass stages
+              const float o = hb0[s] * (y - hx1[s]) - ha1[s] * hy1[s];
+              hx1[s] = y;
+              hy1[s] = o;
+              y = o;
+            }
+            y *= gain;
+            sum_f += (double) y * y;
+            const float ay = fabsf(y);
+            if (ay > pk) pk = ay;
+            n++;
+          }
+          if (millis() - last_ms >= 1000 && n > 0) {
+            last_ms = millis();
+            const float rms_db = 10.0f * log10f((float) (sum_f / n) + 1e-20f);
+            const float peak_db = 20.0f * log10f(pk + 1e-10f);
+            const float raw_db = 10.0f * log10f((float) (sum_raw / n) + 1e-20f);
+            id(mic_rms_dbfs) = rms_db;
+            id(mic_peak_dbfs) = peak_db;
+            id(mic_fresh) = true;
+            // Diagnostics at verbose level: unfiltered level and zero crossings.
+            ESP_LOGV("mic", "A-weighted rms %.1f / peak %.1f dBFS | unfiltered rms %.1f dBFS, %u zero crossings/s",
+                     rms_db, peak_db, raw_db, (unsigned) zc);
+            sum_f = 0; sum_raw = 0; pk = 0; n = 0; zc = 0;
+          }
+
+# Publishes the mic levels computed in the mic task.
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (!id(mic_fresh)) return;
+          id(mic_fresh) = false;
+          id(mic_peak).publish_state(id(mic_peak_dbfs));
+          id(mic_rms).publish_state(id(mic_rms_dbfs));
+
+sensor:
+  # A-weighted dBFS (decibels relative to full scale) + mic_offset = dB(A)
+  # SPL (sound pressure level). Datasheet: -26 dBFS at 94 dB SPL for a sine,
+  # which with this plain-RMS dBFS would mean 123; the offset below was
+  # measured instead (1 kHz tone vs phone app), and A-weighting is 0 dB at
+  # 1 kHz, so that calibration carries over.
+  # These two update every second and stay on the device; HA gets the
+  # throttled copies further down.
+  - platform: template
+    id: mic_peak
+    internal: true
+    unit_of_measurement: dB
+    device_class: sound_pressure
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - lambda: return x + id(mic_offset).state;
+
+  # Ring loudness uses the loudest 1-second average during a ring: a single
+  # peak sample says little, and peaks clip first.
+  - platform: template
+    id: mic_rms
+    internal: true
+    unit_of_measurement: dB
+    device_class: sound_pressure
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - lambda: return x + id(mic_offset).state;
+    on_value:
+      - lambda: |-
+          if (id(ringing).state && x > id(ring_loudest)) id(ring_loudest) = x;
+
+  # What HA sees: the room level every 10 s instead of every second, which
+  # cuts the recorder from ~173k to ~17k rows a day. Same names as the old
+  # sensors, so the entity IDs and their history carry over.
+  # throttle_average averages dB values, which reads a little under a true
+  # energy average (Leq). Fine for a room trend. For calibrating mic_offset,
+  # set it to 1s temporarily or watch the verbose log.
+  - platform: copy
+    source_id: mic_rms
+    name: "Mic average"
+    filters:
+      - throttle_average: 10s
+
+  # Loudest of each 10 one-second peaks.
+  - platform: copy
+    source_id: mic_peak
+    name: "Mic peak"
+    filters:
+      - max:
+          window_size: 10
+          send_every: 10
+
+  - platform: template
+    id: last_ring_loudness
+    name: "Last ring loudness"
+    icon: mdi:bell-ring-outline
+    unit_of_measurement: dB
+    accuracy_decimals: 1
+    update_interval: never
+
+# State for the chaos script.
+globals:
+  - id: mic_rms_dbfs
+    type: float
+    initial_value: '-200'
+  - id: mic_peak_dbfs
+    type: float
+    initial_value: '-200'
+  - id: mic_fresh
+    type: bool
+    initial_value: 'false'
+  - id: ring_loudest
+    type: float
+    initial_value: '-1000'
+  - id: chaos_start
+    type: uint32_t
+    initial_value: '0'
+  - id: chaos_len
+    type: uint32_t
+    initial_value: '0'
+  - id: chaos_max_amp
+    type: int
+    initial_value: '170'
+  - id: chaos_side
+    type: int
+    initial_value: '1'
+# The ring script's estimate of how long the ring it was just called with takes.
+  - id: ring_est_ms
+    type: uint32_t
+    initial_value: '0'
+# The tap rhythm being played: hit count after clamping, and the next hit.
+  - id: rhythm_n
+    type: int
+    initial_value: '0'
+  - id: rhythm_i
+    type: int
+    initial_value: '0'
+
+# Tuning sliders: dial in a profile live, play it with "Play tuning",
+# then copy the values into the profile table in Home Assistant.
+number:
+  # Calibration: dB SPL = dBFS + this. Set it so "Mic average" matches a
+  # sound meter held next to the mic.
+  - platform: template
+    id: mic_offset
+    name: "Mic calibration offset"
+    icon: mdi:tune-vertical
+    entity_category: config
+    unit_of_measurement: dB
+    min_value: 50
+    max_value: 140
+    step: 0.1
+    initial_value: 110       # calibrated 14.10.2026: 1 kHz tone vs phone app
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: tune_swings
+    name: "Tuning swings"
+    min_value: 1
+    max_value: ${ring_swings_max}
+    step: 1
+    initial_value: 3
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: tune_amplitude
+    name: "Tuning amplitude"
+    unit_of_measurement: steps
+    min_value: 10
+    max_value: ${ring_amp_max}
+    step: 5
+    initial_value: 150       # ~4.4 steps per degree
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: tune_speed
+    name: "Tuning speed"
+    unit_of_measurement: steps/s
+    min_value: ${ring_speed_min}
+    max_value: ${ring_speed_max}
+    step: 50
+    initial_value: 800
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: tune_accel
+    name: "Tuning acceleration"
+    unit_of_measurement: steps/s²
+    min_value: ${ring_accel_min}
+    max_value: ${ring_accel_max}
+    step: 250
+    initial_value: 3000
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: tune_pause
+    name: "Tuning pause"
+    unit_of_measurement: ms
+    min_value: 0
+    max_value: ${ring_pause_max}
+    step: 10
+    initial_value: 50
+    optimistic: true
+    restore_value: true
+
+  # Chaos sliders: read on every chaos swing, so changes apply live.
+  # The ranges here are the hard limits; chaos can't go outside them.
+  - platform: template
+    id: chaos_amp_min
+    name: "Chaos amplitude min"
+    unit_of_measurement: steps
+    min_value: 10
+    max_value: 250
+    step: 5
+    initial_value: 20
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: chaos_speed_min
+    name: "Chaos speed min"
+    unit_of_measurement: steps/s
+    min_value: 100
+    max_value: 3000
+    step: 50
+    initial_value: 300
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: chaos_speed_max
+    name: "Chaos speed max"
+    unit_of_measurement: steps/s
+    min_value: 100
+    max_value: 3000
+    step: 50
+    initial_value: 1500
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: chaos_accel_min
+    name: "Chaos acceleration min"
+    unit_of_measurement: steps/s²
+    min_value: 250
+    max_value: 30000
+    step: 250
+    initial_value: 1500
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: chaos_accel_max
+    name: "Chaos acceleration max"
+    unit_of_measurement: steps/s²
+    min_value: 250
+    max_value: 30000
+    step: 250
+    initial_value: 12000
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: chaos_pause_max
+    name: "Chaos pause max"
+    unit_of_measurement: ms
+    min_value: 0
+    max_value: 1000
+    step: 10
+    initial_value: 150
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: chaos_jab_pct
+    name: "Chaos jab chance"
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    step: 5
+    initial_value: 20
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    id: chaos_drama_pct
+    name: "Chaos dramatic pause chance"
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    step: 5
+    initial_value: 10
+    optimistic: true
+    restore_value: true
+
+script:
+  # Driver watchdog: started whenever driver_enable turns on, stopped when it
+  # turns off. If the driver is still on after driver_max_on_ms, something hung
+  # or ran away: stop everything, freeze the stepper, tell HA, and re-home.
+  - id: driver_watchdog
+    mode: restart
+    then:
+      - delay: ${driver_max_on_ms}ms
+      - logger.log:
+          level: WARN
+          format: "Driver watchdog: driver on for over %d ms (ring %s, chaos %s, test_turn %s). Cutting it off."
+          args:
+            - ${driver_max_on_ms}
+            - 'id(ring).is_running() ? "running" : "idle"'
+            - 'id(chaos).is_running() ? "running" : "idle"'
+            - 'id(test_turn).is_running() ? "running" : "idle"'
+      # Needs "Allow the device to perform Home Assistant actions" in the
+      # ESPHome integration's options, or HA never sees this.
+      - homeassistant.event:
+          event: esphome.moomoo_watchdog
+          data:
+            max_on_ms: "${driver_max_on_ms}"
+            ring: !lambda 'return id(ring).is_running() ? "running" : "idle";'
+            chaos: !lambda 'return id(chaos).is_running() ? "running" : "idle";'
+            test_turn: !lambda 'return id(test_turn).is_running() ? "running" : "idle";'
+      - script.stop: ring
+      - script.stop: chaos
+      - script.stop: test_turn
+      - script.stop: rhythm
+      - lambda: id(bell).set_target(id(bell).current_position);
+      # Last on purpose: home turns the driver off, and that stops this script.
+      # The bell's position is unknown after an abort; home re-zeroes it once limp.
+      - script.execute: home
+
+  # With the driver off, gravity pulls the bell to dead centre.
+  # That becomes position 0.
+  - id: home
+    mode: restart
+    then:
+      - switch.turn_off: driver_enable
+      - delay: 2s
+      - stepper.report_position:
+          id: bell
+          position: 0
+      - stepper.set_target:
+          id: bell
+          target: 0
+
+  # Slow quarter turn and back, to check the motor can move the bell.
+  - id: test_turn
+    mode: single
+    then:
+      - stepper.set_speed:
+          id: bell
+          speed: 400 steps/s
+      - stepper.set_acceleration:
+          id: bell
+          acceleration: 2000 steps/s^2
+      - stepper.set_deceleration:
+          id: bell
+          deceleration: 2000 steps/s^2
+      - switch.turn_on: driver_enable
+      - delay: 50ms
+      - stepper.set_target:
+          id: bell
+          target: 400
+      - wait_until:
+          condition:
+            lambda: return id(bell).has_reached_target();
+      - delay: 500ms
+      - stepper.set_target:
+          id: bell
+          target: 0
+      - wait_until:
+          condition:
+            lambda: return id(bell).has_reached_target();
+      - delay: 300ms
+      - switch.turn_off: driver_enable
+
+  # The ring engine: swing +amplitude / -amplitude `swings` times, then
+  # return to centre and go limp. Presses while ringing are ignored.
+  - id: ring
+    mode: single
+    parameters:
+      swings: int
+      amplitude: int
+      speed: float
+      accel: float
+      pause_ms: int
+    then:
+      # Estimate the ring's length from the trapezoidal move profile, and refuse
+      # rings that wouldn't finish well inside the driver watchdog's cap.
+      - lambda: |-
+          const float v = std::max(speed, 1.0f), a = std::max(accel, 1.0f);
+          auto move_s = [&](float d) {
+            const float d_full = v * v / a;  // distance to reach full speed and stop again
+            return d >= d_full ? d / v + v / a : 2.0f * sqrtf(d / a);
+          };
+          const float amp = (float) std::abs(amplitude);
+          const int n = std::max(swings, 0);
+          // 0 -> +A, then 2n-1 full swings of 2A, then back to 0.
+          float t = n > 0 ? 2.0f * move_s(amp) + (2 * n - 1) * move_s(2.0f * amp) : 0.0f;
+          t += 2.0f * n * std::max(pause_ms, 0) / 1000.0f + 0.35f;  // pauses, plus the 50 + 300 ms settles
+          id(ring_est_ms) = (uint32_t) (t * 1000.0f);
+      - if:
+          condition:
+            lambda: return id(ring_est_ms) > ${ring_max_ms};
+          then:
+            - logger.log:
+                level: WARN
+                format: "Ring rejected: %d swings x %d steps at %.0f steps/s, %d ms pauses would take ~%u ms (limit %d ms)."
+                args:
+                  - swings
+                  - amplitude
+                  - speed
+                  - pause_ms
+                  - (unsigned) id(ring_est_ms)
+                  - ${ring_max_ms}
+          else:
+            - stepper.set_speed:
+                id: bell
+                speed: !lambda return speed;
+            - stepper.set_acceleration:
+                id: bell
+                acceleration: !lambda return accel;
+            - stepper.set_deceleration:
+                id: bell
+                deceleration: !lambda return accel;
+            - switch.turn_on: driver_enable
+            - delay: 50ms
+            - repeat:
+                count: !lambda return swings;
+                then:
+                  - stepper.set_target:
+                      id: bell
+                      target: !lambda return amplitude;
+                  - wait_until:
+                      condition:
+                        lambda: return id(bell).has_reached_target();
+                  - delay: !lambda return (uint32_t) pause_ms;
+                  - stepper.set_target:
+                      id: bell
+                      target: !lambda return -amplitude;
+                  - wait_until:
+                      condition:
+                        lambda: return id(bell).has_reached_target();
+                  - delay: !lambda return (uint32_t) pause_ms;
+            - stepper.set_target:
+                id: bell
+                target: 0
+            - wait_until:
+                condition:
+                  lambda: return id(bell).has_reached_target();
+            - delay: 300ms
+            - switch.turn_off: driver_enable
+
+  # Tap rhythm: hit i swings out to amps[i] on alternating sides, waits
+  # gaps[i] ms at the turn, then swings into the next hit. The clapper strikes
+  # as the bell reverses, so a hit lands roughly when the swing arrives; the
+  # Worker subtracts the travel time from the gaps to keep her timing.
+  # Amplitudes, hit count, gaps and total length are clamped here, whatever HA sends.
+  - id: rhythm
+    mode: single
+    parameters:
+      amps: int[]
+      gaps: int[]
+    then:
+      - lambda: |-
+          const int n = std::min<int>(std::min(amps.size(), gaps.size()), ${rhythm_max_hits});
+          const float v = ${rhythm_speed}, a = ${rhythm_accel};
+          auto move_s = [&](float d) {
+            const float d_full = v * v / a;
+            return d >= d_full ? d / v + v / a : 2.0f * sqrtf(d / a);
+          };
+          auto amp = [&](int i) { return (float) std::clamp<int>(amps[i], ${rhythm_amp_min}, ${rhythm_amp_max}); };
+          float t = 0.35f;  // the 50 + 300 ms settles
+          for (int i = 0; i < n; i++) {
+            t += move_s(i == 0 ? amp(0) : amp(i - 1) + amp(i));
+            t += std::clamp<int>(gaps[i], 0, 3000) / 1000.0f;
+          }
+          if (n > 0) t += move_s(amp(n - 1));  // back to centre
+          id(ring_est_ms) = (uint32_t) (t * 1000.0f);
+          id(rhythm_n) = n;
+          id(rhythm_i) = 0;
+      - if:
+          condition:
+            lambda: return id(rhythm_n) == 0 || id(ring_est_ms) > ${ring_max_ms};
+          then:
+            - logger.log:
+                level: WARN
+                format: "Rhythm rejected: %d hits, ~%u ms (limit %d ms)."
+                args:
+                  - id(rhythm_n)
+                  - (unsigned) id(ring_est_ms)
+                  - ${ring_max_ms}
+          else:
+            - stepper.set_speed:
+                id: bell
+                speed: ${rhythm_speed} steps/s
+            - stepper.set_acceleration:
+                id: bell
+                acceleration: ${rhythm_accel} steps/s^2
+            - stepper.set_deceleration:
+                id: bell
+                deceleration: ${rhythm_accel} steps/s^2
+            - switch.turn_on: driver_enable
+            - delay: 50ms
+            - while:
+                condition:
+                  lambda: return id(rhythm_i) < id(rhythm_n);
+                then:
+                  - stepper.set_target:
+                      id: bell
+                      target: !lambda |-
+                        const int i = id(rhythm_i);
+                        return (i % 2 ? -1 : 1) * std::clamp<int>(amps[i], ${rhythm_amp_min}, ${rhythm_amp_max});
+                  - wait_until:
+                      condition:
+                        lambda: return id(bell).has_reached_target();
+                  - delay: !lambda return (uint32_t) std::clamp<int>(gaps[id(rhythm_i)], 0, 3000);
+                  - lambda: id(rhythm_i) += 1;
+            - stepper.set_target:
+                id: bell
+                target: 0
+            - wait_until:
+                condition:
+                  lambda: return id(bell).has_reached_target();
+            - delay: 300ms
+            - switch.turn_off: driver_enable
+
+  # Chaos: random swings until duration_ms is up. Every swing picks its own
+  # amplitude, speed, acceleration and pause from the "Chaos ..." sliders, and
+  # may jab the same side again or pause for effect. Slider ranges and the
+  # clamps below are the hard limits, so nothing random can exceed them.
+  - id: chaos
+    mode: single
+    parameters:
+      duration_ms: int
+      max_amplitude: int
+    then:
+      - lambda: |-
+          id(chaos_max_amp) = std::max(30, std::min(max_amplitude, 250));
+          id(chaos_len) = (uint32_t) std::max(1000, std::min(duration_ms, 20000));
+          id(chaos_start) = millis();
+          id(chaos_side) = (random_uint32() & 1) ? 1 : -1;
+      - switch.turn_on: driver_enable
+      - delay: 50ms
+      - while:
+          condition:
+            # Subtraction keeps this correct across the millis() rollover.
+            lambda: return millis() - id(chaos_start) < id(chaos_len);
+          then:
+            - lambda: |-
+                // Uniform pick in [a, b]; a min set above its max is swapped.
+                auto pick = [](float a, float b) {
+                  if (a > b) std::swap(a, b);
+                  return a + random_float() * (b - a);
+                };
+                const float amp_min = std::min(id(chaos_amp_min).state, (float) id(chaos_max_amp));
+                const int amp = (int) pick(amp_min, (float) id(chaos_max_amp));
+                const float speed = pick(id(chaos_speed_min).state, id(chaos_speed_max).state);
+                const float accel = pick(id(chaos_accel_min).state, id(chaos_accel_max).state);
+                id(bell).set_max_speed(speed);
+                id(bell).set_acceleration(accel);
+                id(bell).set_deceleration(accel);
+                // Usually swing to the other side; sometimes jab the same side again.
+                if (random_uint32() % 100 >= (uint32_t) id(chaos_jab_pct).state) id(chaos_side) = -id(chaos_side);
+                id(bell).set_target(id(chaos_side) * amp);
+            - wait_until:
+                condition:
+                  lambda: return id(bell).has_reached_target();
+            - delay: !lambda |-
+                if (random_uint32() % 100 < (uint32_t) id(chaos_drama_pct).state) return 400 + random_uint32() % 500;  // dramatic pause
+                return (uint32_t) (random_float() * id(chaos_pause_max).state);
+      - stepper.set_speed:
+          id: bell
+          speed: 600 steps/s
+      - stepper.set_acceleration:
+          id: bell
+          acceleration: 3000 steps/s^2
+      - stepper.set_deceleration:
+          id: bell
+          deceleration: 3000 steps/s^2
+      - stepper.set_target:
+          id: bell
+          target: 0
+      - wait_until:
+          condition:
+            lambda: return id(bell).has_reached_target();
+      - delay: 300ms
+      - switch.turn_off: driver_enable
+
+button:
+  - platform: template
+    name: "Play tuning"
+    icon: mdi:bell-ring
+    on_press:
+      - if:
+          condition:
+            not:
+              script.is_running: chaos
+          then:
+            - script.execute:
+                id: ring
+                swings: !lambda return (int) id(tune_swings).state;
+                amplitude: !lambda return (int) id(tune_amplitude).state;
+                speed: !lambda return id(tune_speed).state;
+                accel: !lambda return id(tune_accel).state;
+                pause_ms: !lambda return (int) id(tune_pause).state;
+
+  - platform: template
+    name: "Test quarter turn"
+    icon: mdi:rotate-right
+    on_press:
+      - script.execute: test_turn
+
+  - platform: template
+    name: "Re-home"
+    icon: mdi:home-import-outline
+    on_press:
+      - script.execute: home
