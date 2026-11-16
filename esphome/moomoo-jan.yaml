@@ -41,6 +41,9 @@ esp32:
 logger:
 
 api:
+  # Don't reboot when no Home Assistant is connected (default 15 min), so
+  # the bell keeps running at demos away from home.
+  reboot_timeout: 0s
   encryption:
     key: !secret moomoo_jan__encryption
   actions:
@@ -135,6 +138,8 @@ wifi:
   ap:
     ssid: "MooMoo Jan Fallback"
     password: !secret moomoo_jan__ap_password
+    # Open the hotspot after 15 s without Wi-Fi instead of 1 min.
+    ap_timeout: 15s
 
 captive_portal:
 
