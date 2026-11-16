@@ -151,6 +151,9 @@ web_server:
   version: 3
   # No firmware upload from the page: it would bypass the OTA encryption.
   ota: false
+  # Serve the page's JavaScript from the board, so it works without internet
+  # (venue Wi-Fi without uplink, or the fallback hotspot).
+  local: true
   sorting_groups:
     - id: grp_ring
       name: "Ring"
