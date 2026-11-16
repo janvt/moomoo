@@ -138,6 +138,19 @@ wifi:
 
 captive_portal:
 
+# Local control page for demos: open http://moomoo-jan.local (or its IP) on the
+# same network. No login, so anyone on the network can ring it; the hard limits
+# in common/ring_limits.yaml and the ring script still apply.
+web_server:
+  port: 80
+  version: 3
+  # No firmware upload from the page: it would bypass the OTA encryption.
+  ota: false
+  sorting_groups:
+    - id: grp_ring
+      name: "Ring"
+      sorting_weight: -10
+
 # A4988 stepper driver (step/dir), v4 board: STEP GPIO2, DIR GPIO1, EN GPIO3.
 # Wiring: MS1 + MS2 to 3V3, MS3 unconnected -> 1/8 microstepping
 #   = 1600 steps per revolution (~4.4 steps per degree).
@@ -898,3 +911,118 @@ button:
     icon: mdi:home-import-outline
     on_press:
       - script.execute: home
+
+  # Demo buttons for the local page. Same values as the profiles in
+  # script.moomoo_ring in Home Assistant; keep them in sync by hand.
+  # They ignore HA's mute, like the dashboard tiles.
+  - platform: template
+    name: "Ring tinkle"
+    icon: mdi:bell-outline
+    web_server:
+      sorting_group_id: grp_ring
+      sorting_weight: 1
+    on_press:
+      - if:
+          condition:
+            and:
+              - not:
+                  script.is_running: chaos
+              - not:
+                  script.is_running: rhythm
+          then:
+            - script.execute:
+                id: ring
+                swings: 1
+                amplitude: 100
+                speed: 300
+                accel: 3500
+                pause_ms: 380
+
+  - platform: template
+    name: "Ring quiet"
+    icon: mdi:bell
+    web_server:
+      sorting_group_id: grp_ring
+      sorting_weight: 2
+    on_press:
+      - if:
+          condition:
+            and:
+              - not:
+                  script.is_running: chaos
+              - not:
+                  script.is_running: rhythm
+          then:
+            - script.execute:
+                id: ring
+                swings: 5
+                amplitude: 60
+                speed: 700
+                accel: 3250
+                pause_ms: 240
+
+  - platform: template
+    name: "Ring loud"
+    icon: mdi:bell-ring
+    web_server:
+      sorting_group_id: grp_ring
+      sorting_weight: 3
+    on_press:
+      - if:
+          condition:
+            and:
+              - not:
+                  script.is_running: chaos
+              - not:
+                  script.is_running: rhythm
+          then:
+            - script.execute:
+                id: ring
+                swings: 5
+                amplitude: 25
+                speed: 1400
+                accel: 8000
+                pause_ms: 0
+
+  - platform: template
+    name: "Ring obnoxious"
+    icon: mdi:bullhorn
+    web_server:
+      sorting_group_id: grp_ring
+      sorting_weight: 4
+    on_press:
+      - if:
+          condition:
+            and:
+              - not:
+                  script.is_running: chaos
+              - not:
+                  script.is_running: rhythm
+          then:
+            - script.execute:
+                id: ring
+                swings: 20
+                amplitude: 32
+                speed: 1500
+                accel: 8500
+                pause_ms: 20
+
+  - platform: template
+    name: "Ring chaos"
+    icon: mdi:dice-multiple
+    web_server:
+      sorting_group_id: grp_ring
+      sorting_weight: 5
+    on_press:
+      - if:
+          condition:
+            and:
+              - not:
+                  script.is_running: ring
+              - not:
+                  script.is_running: rhythm
+          then:
+            - script.execute:
+                id: chaos
+                duration_ms: 8000
+                max_amplitude: 170
