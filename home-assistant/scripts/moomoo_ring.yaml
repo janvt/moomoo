@@ -20,11 +20,12 @@ moomoo_ring:
           - obnoxious
     device:
       name: Device
-      description: "Which bell: moomoo (the C6 Zero Mini) or moomoo_dev (the dev board). Defaults to input_select.moomoo_bell."
+      description: "Which bell: moomoo (the C6 Zero Mini), moomoo_jan (Jan's bell) or moomoo_dev (the dev board). Defaults to input_select.moomoo_bell."
       selector:
         select:
           options:
           - moomoo
+          - moomoo_jan
           - moomoo_dev
     ignore_mute:
       name: Ignore mute
@@ -67,8 +68,8 @@ moomoo_ring:
       # An explicit device wins; otherwise the bell picked in input_select.moomoo_bell.
       bell: >-
         {%- set picked = states('input_select.moomoo_bell') -%}
-        {{ device if device is defined and device in ['moomoo', 'moomoo_dev']
-           else picked if picked in ['moomoo', 'moomoo_dev'] else 'moomoo' }}
+        {{ device if device is defined and device in ['moomoo', 'moomoo_dev', 'moomoo_jan']
+           else picked if picked in ['moomoo', 'moomoo_dev', 'moomoo_jan'] else 'moomoo' }}
   - action: "esphome.{{ bell }}_ring"
     data:
       swings: "{{ p.swings }}"

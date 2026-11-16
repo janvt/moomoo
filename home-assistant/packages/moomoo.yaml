@@ -23,8 +23,9 @@
 # maintenance buttons and tuning numbers are never touched; the bell's
 # "Bell at centre" sensor is only read to tell whether the device is online.
 #
-# Two bells: moomoo (the C6 Zero Mini, entities *.moomoo_*) and moomoo_dev (the
-# dev board, entities *.living_room_moomoo_*). input_select.moomoo_bell picks the
+# Three bells: moomoo (the C6 Zero Mini, entities *.moomoo_*), moomoo_jan (Jan's
+# bell, entities *.moomoo_jan_*) and moomoo_dev (the dev board, entities
+# *.living_room_moomoo_*). input_select.moomoo_bell picks the
 # one that remote rings, the website's online state and the scripts use.
 
 timer:
@@ -47,6 +48,7 @@ input_select:
     options:
       - moomoo_dev
       - moomoo
+      - moomoo_jan
 
 input_boolean:
   # Global mute: no ringing at all, from moomoo.ing, the wake-up medley, the
@@ -114,8 +116,8 @@ automation:
       # Must match the profile names in script.moomoo_ring and PATTERNS in src/env.ts.
       allowed: [tinkle, quiet, loud, obnoxious]
       # The bell picked in input_select.moomoo_bell, fixed for this whole run.
-      bell: "{{ states('input_select.moomoo_bell') if states('input_select.moomoo_bell') in ['moomoo', 'moomoo_dev'] else 'moomoo' }}"
-      entity_prefix: "{{ 'living_room_moomoo' if bell == 'moomoo_dev' else 'moomoo' }}"
+      bell: "{{ states('input_select.moomoo_bell') if states('input_select.moomoo_bell') in ['moomoo', 'moomoo_dev', 'moomoo_jan'] else 'moomoo' }}"
+      entity_prefix: "{{ 'living_room_moomoo' if bell == 'moomoo_dev' else bell }}"
       probe: "binary_sensor.{{ entity_prefix }}_bell_at_centre"
       # On while the firmware is moving the bell. Without it (firmware not
       # flashed yet) HA falls back to assuming each ring takes fallback_seconds.
@@ -567,16 +569,18 @@ automation:
       - trigger: state
         entity_id: input_text.moomoo_mute_reason
       # Online/offline only; ignore the hall sensor flipping on/off while it swings.
-      # Both bells, since the trigger can't follow input_select.moomoo_bell.
+      # Every bell, since the trigger can't follow input_select.moomoo_bell.
       - trigger: state
         entity_id:
           - binary_sensor.moomoo_bell_at_centre
           - binary_sensor.living_room_moomoo_bell_at_centre
+          - binary_sensor.moomoo_jan_bell_at_centre
         to: unavailable
       - trigger: state
         entity_id:
           - binary_sensor.moomoo_bell_at_centre
           - binary_sensor.living_room_moomoo_bell_at_centre
+          - binary_sensor.moomoo_jan_bell_at_centre
         from: unavailable
       - trigger: state
         entity_id: input_select.moomoo_bell
@@ -587,7 +591,9 @@ automation:
         event: start
     variables:
       probe: >-
-        {{ 'binary_sensor.living_room_moomoo_bell_at_centre' if is_state('input_select.moomoo_bell', 'moomoo_dev')
+        {%- set bell = states('input_select.moomoo_bell') -%}
+        {{ 'binary_sensor.living_room_moomoo_bell_at_centre' if bell == 'moomoo_dev'
+           else 'binary_sensor.moomoo_jan_bell_at_centre' if bell == 'moomoo_jan'
            else 'binary_sensor.moomoo_bell_at_centre' }}
       house_mode: "{{ states('input_select.house_mode') }}"
       house_mode_known: "{{ house_mode not in ['unknown', 'unavailable'] }}"
