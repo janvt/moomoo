@@ -6,6 +6,7 @@ import { SETTING_KEYS, audit, getSettings } from "../lib/db";
 import { afterActivity } from "../lib/activity";
 import { notifyReaction } from "../lib/push";
 import { setReaction } from "../lib/reactions";
+import { cleanNote } from "../lib/rings";
 import { SESSION_COOKIE } from "../lib/session";
 import { reliabilityStats } from "../lib/stats";
 import { trophyBarn } from "../lib/trophies";
@@ -123,17 +124,23 @@ admin.delete("/credentials/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-/** Jan's reaction on a friend's ring; `null` clears it. */
+/** Jan's reaction on a friend's ring, with an optional `text`; `reaction: null` clears both. */
 admin.put("/rings/:id/reaction", async (c) => {
-  const { reaction } = await c.req.json<{ reaction?: unknown }>().catch(() => ({ reaction: undefined }));
+  const { reaction, text: rawText } = await c.req
+    .json<{ reaction?: unknown; text?: unknown }>()
+    .catch(() => ({ reaction: undefined, text: undefined }));
   if (reaction !== null && !isReaction(reaction)) return c.json({ error: "bad_reaction", message: "Unknown reaction." }, 400);
-  const out = await setReaction(c.env, c.req.param("id"), reaction, c.get("user").id);
+  if (rawText !== undefined && rawText !== null && typeof rawText !== "string")
+    return c.json({ error: "bad_text", message: "The comment must be text." }, 400);
+  // Absent keeps the comment that's there; "" or null removes it.
+  const text = rawText === undefined ? undefined : cleanNote(rawText);
+  const out = await setReaction(c.env, c.req.param("id"), reaction, c.get("user").id, text);
   if (!out.ok) return c.json({ error: out.error, message: out.message }, out.status);
   // Reaction push first, then a promotion/demotion push if her title changed.
   c.executionCtx.waitUntil(
     (reaction ? notifyReaction(c.env, c.req.param("id"), reaction) : Promise.resolve()).then(() => afterActivity(c.env, out.ownerId)),
   );
-  return c.json({ ok: true, reaction });
+  return c.json({ ok: true, reaction, text: reaction ? (text ?? null) : null });
 });
 
 /** Every friend's Viehschau. `?reveal=1` also names secrets she hasn't earned. */
