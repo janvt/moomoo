@@ -29,12 +29,12 @@ api.get("/me", async (c) => {
     c.env.DB.prepare("SELECT * FROM rings WHERE status = 'pending' ORDER BY requested_at DESC LIMIT 1").first<RingRow>(),
     // Jan's newest reaction on her rings that she hasn't seen yet (plays the emoji storm).
     c.env.DB.prepare(
-      `SELECT r.id AS ring_id, r.pattern, r.reaction, r.reacted_at FROM rings r JOIN users u ON u.id = r.user_id
+      `SELECT r.id AS ring_id, r.pattern, r.reaction, r.reaction_text, r.reacted_at FROM rings r JOIN users u ON u.id = r.user_id
        WHERE r.user_id = ? AND r.reaction IS NOT NULL AND r.reacted_at > COALESCE(u.reactions_seen_at, 0)
        ORDER BY r.reacted_at DESC LIMIT 1`,
     )
       .bind(user.id)
-      .first<{ ring_id: string; pattern: string; reaction: string; reacted_at: number }>(),
+      .first<{ ring_id: string; pattern: string; reaction: string; reaction_text: string | null; reacted_at: number }>(),
     c.env.DB.prepare("SELECT achievement_id FROM user_achievements WHERE user_id = ? AND seen_at IS NULL ORDER BY unlocked_at")
       .bind(user.id)
       .all<{ achievement_id: string }>(),

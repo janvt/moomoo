@@ -333,10 +333,39 @@ async function bellView() {
   const isAdmin = me.user.role === "admin";
   let historyList = [];
 
-  // Jan reacts to friends' rings; friends see his reaction on theirs.
+  // Jan reacts to friends' rings (optionally with a comment); friends see both on theirs.
+  async function saveReaction(r, reaction, text) {
+    try {
+      const out = await api("PUT", `/admin/rings/${r.id}/reaction`, { reaction, text });
+      r.reaction = out.reaction;
+      r.reaction_text = out.text;
+      renderHistory(historyList);
+    } catch (e) {
+      toast(e.message, "bad");
+    }
+  }
+
   function reactionRow(r) {
     if (isAdmin && r.user_role === "friend" && r.status === "rung") {
-      return h(
+      // The comment rides along with the emoji; it only shows once one is picked.
+      const comment =
+        r.reaction &&
+        h("input", {
+          class: "react-text",
+          type: "text",
+          maxlength: 140,
+          value: r.reaction_text ?? "",
+          placeholder: "Add a comment (optional)",
+          autocomplete: "off",
+          enterkeyhint: "send",
+          "aria-label": "Comment with your reaction",
+          onkeydown: (e) => e.key === "Enter" && e.target.blur(),
+          onchange: (e) => {
+            const text = e.target.value.trim();
+            if (text !== (r.reaction_text ?? "")) saveReaction(r, r.reaction, text);
+          },
+        });
+      const buttons = h(
         "span",
         { class: "reactions", role: "group", "aria-label": "React" },
         ...Object.entries(REACTIONS).map(([id, emoji]) =>
@@ -346,23 +375,19 @@ async function bellView() {
               class: `react${r.reaction === id ? " picked" : ""}`,
               "aria-pressed": String(r.reaction === id),
               title: r.reaction === id ? "Remove reaction" : `React ${emoji}`,
-              onclick: async () => {
-                const next = r.reaction === id ? null : id;
-                try {
-                  await api("PUT", `/admin/rings/${r.id}/reaction`, { reaction: next });
-                  r.reaction = next;
-                  renderHistory(historyList);
-                } catch (e) {
-                  toast(e.message, "bad");
-                }
-              },
+              // Switching emoji keeps the comment; removing the reaction removes it too.
+              onclick: () => saveReaction(r, r.reaction === id ? null : id, r.reaction === id ? null : (comment?.value.trim() ?? "")),
             },
             emoji,
           ),
         ),
       );
+      return comment ? [buttons, comment] : buttons;
     }
-    return r.reaction && h("span", { class: "reacted", title: "Jan's reaction" }, `Jan: ${REACTIONS[r.reaction] ?? ""}`);
+    return (
+      r.reaction &&
+      h("span", { class: "reacted", title: "Jan's reaction" }, `Jan: ${REACTIONS[r.reaction] ?? ""}${r.reaction_text ? ` “${r.reaction_text}”` : ""}`)
+    );
   }
 
   function renderHistory(list) {
@@ -426,7 +451,10 @@ async function bellView() {
   // Also picks up Jan's reactions (and rings from other devices) without a reload.
   function poll() {
     refresh().catch(() => {});
-    api("GET", "/rings?limit=10").then((r) => renderHistory(r.rings), () => {});
+    api("GET", "/rings?limit=10").then((r) => {
+      // Don't yank a reaction comment out from under Jan while he's typing it.
+      if (!document.activeElement?.classList.contains("react-text")) renderHistory(r.rings);
+    }, () => {});
   }
 }
 
@@ -623,7 +651,7 @@ function maybeStorm(m) {
   stormedAt = r.reacted_at;
   const emoji = REACTIONS[r.reaction] ?? "🐄";
   emojiStorm(emoji);
-  toast(`Jan reacted ${emoji} to your ${r.pattern} ring`, "ok");
+  toast(`Jan reacted ${emoji} to your ${r.pattern} ring${r.reaction_text ? `: “${r.reaction_text}”` : ""}`, "ok");
   api("POST", "/reactions/seen", { reacted_at: r.reacted_at }).catch(() => {});
 }
 

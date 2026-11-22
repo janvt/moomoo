@@ -76,6 +76,17 @@ describe("web push", () => {
     expect(await dev.decrypt(p.body)).toMatchObject({ title: "MooMoo", body: "Jan reacted 🔥 to your obnoxious ring" });
   });
 
+  it("puts Jan's comment in the push", async () => {
+    const jan = await makeUser("p-jan-text", "admin");
+    const elly = await makeUser("p-elly-text");
+    const dev = await fakeDevice();
+    await call(elly.cookie, "POST", "/api/push/subscribe", dev.subscription);
+    const ring = await rungRing(elly.id, "obnoxious");
+    await call(jan.cookie, "PUT", `/api/admin/rings/${ring}/reaction`, { reaction: "joy", text: "my ears" });
+    await waitForPushes(1);
+    expect(await dev.decrypt(pushes[0].body)).toMatchObject({ body: "Jan reacted 😂 to your obnoxious ring: “my ears”" });
+  });
+
   it("also pushes for reactions tapped on Jan's HA notification", async () => {
     await makeUser("p-jan2", "admin");
     const elly = await makeUser("p-elly2");

@@ -21,7 +21,7 @@ type RingLoudnessEvent = { type: "ring_loudness"; ring_id?: unknown; loudness?: 
 
 /** dB SPL from the bell's microphone, or null when absent or implausible. */
 const loudnessOf = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 200 ? Math.round(v * 10) / 10 : null);
-type ReactionEvent = { type: "reaction"; ring_id?: unknown; reaction?: unknown };
+type ReactionEvent = { type: "reaction"; ring_id?: unknown; reaction?: unknown; text?: unknown };
 type RingResultEvent = { type: "ring_result"; ring_id?: unknown; status?: unknown; message?: unknown; reason?: unknown };
 
 /**
@@ -126,13 +126,24 @@ ha.post("/events", async (c) => {
     return c.json({ ok: true, applied });
   }
 
-  // Jan tapped a reaction on HA's "she rang" notification.
+  // Jan tapped a reaction, or typed into Reply, on HA's "she rang" notification.
   if (event?.type === "reaction") {
     const e = event as ReactionEvent;
-    if (typeof e.ring_id !== "string" || !isReaction(e.reaction)) return c.json({ error: "bad_event" }, 400);
+    if (typeof e.ring_id !== "string") return c.json({ error: "bad_event" }, 400);
+    // Without `text` the comment stays as it was. HA's templates turn a reply like
+    // "42" or "true" into a number or boolean on the way, so those count as text too.
+    const text =
+      typeof e.text === "string" || typeof e.text === "number" || typeof e.text === "boolean" ? cleanNote(String(e.text)) : undefined;
+    // A Reply comes without an emoji: it keeps the one Jan already picked, ❤️ if none.
+    let reaction: unknown = e.reaction;
+    if (reaction === undefined && text) {
+      const ring = await c.env.DB.prepare("SELECT reaction FROM rings WHERE id = ?").bind(e.ring_id).first<{ reaction: string | null }>();
+      reaction = ring?.reaction ?? "heart";
+    }
+    if (!isReaction(reaction)) return c.json({ error: "bad_event" }, 400);
     const admin = await c.env.DB.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1").first<{ id: string }>();
-    const out = await setReaction(c.env, e.ring_id, e.reaction, admin?.id ?? null);
-    if (out.ok) c.executionCtx.waitUntil(notifyReaction(c.env, e.ring_id, e.reaction).then(() => afterActivity(c.env, out.ownerId)));
+    const out = await setReaction(c.env, e.ring_id, reaction, admin?.id ?? null, text);
+    if (out.ok) c.executionCtx.waitUntil(notifyReaction(c.env, e.ring_id, reaction).then(() => afterActivity(c.env, out.ownerId)));
     return out.ok ? c.json({ ok: true }) : c.json({ error: out.error }, out.status);
   }
 

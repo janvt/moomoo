@@ -34,16 +34,16 @@ export async function pushToUser(env: Env, userId: string, payload: { title: str
   return { sent, removed };
 }
 
-/** "Jan reacted 🔥 to your obnoxious ring", to the friend who rang. */
+/** "Jan reacted 🔥 to your obnoxious ring: “comment”", to the friend who rang. */
 export async function notifyReaction(env: Env, ringId: string, reaction: Reaction) {
-  const ring = await env.DB.prepare("SELECT user_id, pattern FROM rings WHERE id = ?")
+  const ring = await env.DB.prepare("SELECT user_id, pattern, reaction_text FROM rings WHERE id = ?")
     .bind(ringId)
-    .first<{ user_id: string; pattern: string }>();
+    .first<{ user_id: string; pattern: string; reaction_text: string | null }>();
   if (!ring) return;
   const label = PATTERNS[ring.pattern as Pattern]?.label.toLowerCase() ?? ring.pattern;
   await pushToUser(env, ring.user_id, {
     title: "MooMoo",
-    body: `Jan reacted ${REACTIONS[reaction]} to your ${label} ring`,
+    body: `Jan reacted ${REACTIONS[reaction]} to your ${label} ring${ring.reaction_text ? `: “${ring.reaction_text}”` : ""}`,
     tag: `reaction-${ringId}`,
     url: "/",
   });

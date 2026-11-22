@@ -208,7 +208,8 @@ footer p { margin: 0 0 4px; }
 .react { font-size: 1.05rem; line-height: 1; padding: 5px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--snow); cursor: pointer; filter: grayscale(0.7); opacity: 0.7; touch-action: manipulation; }
 .react:hover, .react:focus-visible { filter: none; opacity: 1; }
 .react.picked { filter: none; opacity: 1; border-color: var(--meadow); background: color-mix(in srgb, var(--meadow) 15%, var(--snow)); }
-.reacted { flex-basis: 100%; font-size: 0.9rem; }
+.reacted { flex-basis: 100%; font-size: 0.9rem; overflow-wrap: anywhere; }
+.react-text { flex-basis: 100%; font: inherit; font-size: 0.9rem; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--snow); color: inherit; min-width: 0; }
 .tiles-gap { margin-top: 16px; }
 .terror { display: flex; flex-direction: column; gap: 4px; padding: 12px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--snow); }
 .terror-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }

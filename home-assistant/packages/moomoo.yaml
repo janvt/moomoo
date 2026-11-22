@@ -361,8 +361,9 @@ automation:
                 ring_id: "{{ ring_id }}"
                 status: rung
                 message: ""
-          # Tell Jan, with one button per reaction. Tapping one fires
-          # mobile_app_notification_action, handled by "MooMoo: reaction" below.
+          # Tell Jan, with one button per reaction and a Reply that takes a typed
+          # comment. Tapping one fires mobile_app_notification_action, handled by
+          # "MooMoo: reaction" below.
           # Only when Jan is home.
           - if: "{{ body.get('notify', false) is sameas true and states('input_select.house_mode') in ['home', 'cleaning']
                     and not is_state('input_boolean.moomoo_jan_inside', 'off') }}"
@@ -386,6 +387,11 @@ automation:
                         title: "😂"
                       - action: "MOOMOO_REACT|eggplant|{{ ring_id }}"
                         title: "🍆"
+                      - action: "MOOMOO_REPLY|{{ ring_id }}"
+                        title: "💬 Reply"
+                        behavior: textInput
+                        textInputButtonTitle: Send
+                        textInputPlaceholder: Comment on her ring
           # Once the bell has stopped, report how loud the ring was (it feeds the
           # Reign of Terror factor). Skipped without the sensor or a fresh reading.
           - if: "{{ has_ringing }}"
@@ -411,7 +417,9 @@ automation:
 
   - id: moomoo_reaction
     alias: "MooMoo: reaction"
-    description: Sends the reaction Jan tapped on a "she rang" notification to moomoo.ing.
+    description: >-
+      Sends the reaction Jan tapped, or the comment he typed into Reply, on a
+      "she rang" notification to moomoo.ing.
     mode: queued
     max: 5
     triggers:
@@ -419,18 +427,34 @@ automation:
         event_type: mobile_app_notification_action
     conditions:
       - condition: template
-        value_template: "{{ trigger.event.data.action is string and trigger.event.data.action.startswith('MOOMOO_REACT|') }}"
+        value_template: >-
+          {{ trigger.event.data.action is string
+             and (trigger.event.data.action.startswith('MOOMOO_REACT|')
+                  or (trigger.event.data.action.startswith('MOOMOO_REPLY|')
+                      and (trigger.event.data.reply_text | default('') | string | trim) != '')) }}
     variables:
       parts: "{{ trigger.event.data.action.split('|') }}"
     actions:
-      - action: rest_command.moomoo_push
-        continue_on_error: true
-        data:
-          ts: "{{ now().timestamp() | int }}"
-          event:
-            type: reaction
-            reaction: "{{ parts[1] }}"
-            ring_id: "{{ parts[2] }}"
+      - if: "{{ parts[0] == 'MOOMOO_REPLY' }}"
+        # A typed reply carries no emoji: moomoo.ing keeps Jan's current one (❤️ if none).
+        then:
+          - action: rest_command.moomoo_push
+            continue_on_error: true
+            data:
+              ts: "{{ now().timestamp() | int }}"
+              event:
+                type: reaction
+                ring_id: "{{ parts[1] }}"
+                text: "{{ (trigger.event.data.reply_text | string)[:500] }}"
+        else:
+          - action: rest_command.moomoo_push
+            continue_on_error: true
+            data:
+              ts: "{{ now().timestamp() | int }}"
+              event:
+                type: reaction
+                reaction: "{{ parts[1] }}"
+                ring_id: "{{ parts[2] }}"
 
   - id: moomoo_mute_reminder
     alias: "MooMoo: still muted"
