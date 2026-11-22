@@ -209,7 +209,19 @@ footer p { margin: 0 0 4px; }
 .react:hover, .react:focus-visible { filter: none; opacity: 1; }
 .react.picked { filter: none; opacity: 1; border-color: var(--meadow); background: color-mix(in srgb, var(--meadow) 15%, var(--snow)); }
 .reacted { flex-basis: 100%; font-size: 0.9rem; overflow-wrap: anywhere; }
-.react-text { flex-basis: 100%; font: inherit; font-size: 0.9rem; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--snow); color: inherit; min-width: 0; }
+.react-comment { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
+.react-text { flex: 1 1 12rem; font: inherit; font-size: 0.9rem; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--snow); color: inherit; min-width: 0; }
+.react-text.dirty { border-color: var(--amber); }
+.react-text:disabled { opacity: 0.6; }
+.react-send { font: inherit; font-size: 0.85rem; font-weight: 600; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--meadow); background: var(--meadow); color: var(--snow); cursor: pointer; touch-action: manipulation; }
+.react-send:disabled { cursor: default; opacity: 0.4; }
+.react-status { flex-basis: 100%; font-size: 0.8rem; color: var(--muted); min-height: 0; }
+.react-status:empty { display: none; }
+.react-status-pending { color: var(--amber); }
+.react-status-bad { color: var(--red); }
+.react-status-done { color: var(--ok); animation: react-fade 4s ease-in forwards; }
+@keyframes react-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .react-status-done { animation: none; } }
 .tiles-gap { margin-top: 16px; }
 .terror { display: flex; flex-direction: column; gap: 4px; padding: 12px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--snow); }
 .terror-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }

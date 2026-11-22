@@ -334,37 +334,85 @@ async function bellView() {
   let historyList = [];
 
   // Jan reacts to friends' rings (optionally with a comment); friends see both on theirs.
+  // Ring id → what to confirm under its comment on the next render ("sent" / "removed").
+  const commentNews = new Map();
+
   async function saveReaction(r, reaction, text) {
+    const before = r.reaction_text ?? null;
     try {
       const out = await api("PUT", `/admin/rings/${r.id}/reaction`, { reaction, text });
       r.reaction = out.reaction;
       r.reaction_text = out.text;
+      if (out.reaction && out.text !== before) commentNews.set(r.id, out.text ? "sent" : "removed");
       renderHistory(historyList);
+      return true;
     } catch (e) {
       toast(e.message, "bad");
+      return false;
     }
+  }
+
+  /** The comment under Jan's emoji: type, then Send (or Enter). Says what's unsent, sending, sent or failed. */
+  function commentForm(r) {
+    const saved = r.reaction_text ?? "";
+    const input = h("input", {
+      class: "react-text",
+      type: "text",
+      maxlength: 140,
+      value: saved,
+      placeholder: "Add a comment (optional)",
+      autocomplete: "off",
+      enterkeyhint: "send",
+      "aria-label": "Comment with your reaction",
+    });
+    const send = h("button", { class: "react-send", type: "submit", disabled: true }, saved ? "Update" : "Send");
+    const news = commentNews.get(r.id);
+    commentNews.delete(r.id);
+    const status = h(
+      "span",
+      { class: `react-status${news ? " react-status-done" : ""}`, role: "status", "aria-live": "polite" },
+      news === "sent" ? "Sent ✓ She's been told." : news === "removed" ? "Comment removed." : "",
+    );
+    const setStatus = (text, kind = "") => {
+      status.className = `react-status${kind ? ` react-status-${kind}` : ""}`;
+      status.textContent = text;
+    };
+    const dirty = () => input.value.trim() !== saved;
+    input.addEventListener("input", () => {
+      input.classList.toggle("dirty", dirty());
+      send.disabled = !dirty();
+      setStatus(dirty() ? "Not sent yet." : "", dirty() ? "pending" : "");
+    });
+    return h(
+      "form",
+      {
+        class: "react-comment",
+        onsubmit: async (e) => {
+          e.preventDefault();
+          if (!dirty() || input.disabled) return;
+          input.disabled = send.disabled = true;
+          send.textContent = "Sending…";
+          setStatus("");
+          // Success re-renders the row with "Sent ✓"; a failure keeps the text here to retry.
+          if (!(await saveReaction(r, r.reaction, input.value.trim()))) {
+            input.disabled = send.disabled = false;
+            send.textContent = saved ? "Update" : "Send";
+            setStatus("Couldn't send. Try again.", "bad");
+            input.focus();
+          }
+        },
+      },
+      input,
+      send,
+      status,
+    );
   }
 
   function reactionRow(r) {
     if (isAdmin && r.user_role === "friend" && r.status === "rung") {
       // The comment rides along with the emoji; it only shows once one is picked.
-      const comment =
-        r.reaction &&
-        h("input", {
-          class: "react-text",
-          type: "text",
-          maxlength: 140,
-          value: r.reaction_text ?? "",
-          placeholder: "Add a comment (optional)",
-          autocomplete: "off",
-          enterkeyhint: "send",
-          "aria-label": "Comment with your reaction",
-          onkeydown: (e) => e.key === "Enter" && e.target.blur(),
-          onchange: (e) => {
-            const text = e.target.value.trim();
-            if (text !== (r.reaction_text ?? "")) saveReaction(r, r.reaction, text);
-          },
-        });
+      const form = r.reaction && commentForm(r);
+      const comment = form?.querySelector("input");
       const buttons = h(
         "span",
         { class: "reactions", role: "group", "aria-label": "React" },
@@ -382,7 +430,7 @@ async function bellView() {
           ),
         ),
       );
-      return comment ? [buttons, comment] : buttons;
+      return form ? [buttons, form] : buttons;
     }
     return (
       r.reaction &&
@@ -452,8 +500,8 @@ async function bellView() {
   function poll() {
     refresh().catch(() => {});
     api("GET", "/rings?limit=10").then((r) => {
-      // Don't yank a reaction comment out from under Jan while he's typing it.
-      if (!document.activeElement?.classList.contains("react-text")) renderHistory(r.rings);
+      // Don't yank a reaction comment out from under Jan while he's typing or hasn't sent it.
+      if (!document.activeElement?.classList.contains("react-text") && !history.querySelector(".react-text.dirty")) renderHistory(r.rings);
     }, () => {});
   }
 }
