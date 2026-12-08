@@ -151,6 +151,21 @@ admin.get("/viehschau", async (c) => {
   return c.json({ friends });
 });
 
+/**
+ * Re-check every friend's title and rosettes now, instead of waiting for the
+ * hourly cron (e.g. right after deploying new achievements). Unlocks are
+ * permanent, so this only ever adds; new ones are pushed as usual.
+ */
+admin.post("/viehschau/recompute", async (c) => {
+  const now = Date.now();
+  const { results } = await c.env.DB.prepare("SELECT id, name FROM users WHERE role = 'friend' ORDER BY created_at").all<{ id: string; name: string }>();
+  const friends = [];
+  for (const f of results) friends.push({ ...f, unlocked: await afterActivity(c.env, f.id, now) });
+  const total = friends.reduce((n, f) => n + f.unlocked.length, 0);
+  await audit(c.env, c.get("user").id, "achievements.recompute", { friends: friends.length, unlocked: total }).run();
+  return c.json({ ok: true, friends, unlocked: total });
+});
+
 admin.get("/reliability", async (c) => c.json(await reliabilityStats(c.env)));
 
 admin.put("/settings", async (c) => {
