@@ -388,6 +388,24 @@ describe("the Viehschau", () => {
     expect((await call(e.cookie, "GET", "/api/admin/viehschau?reveal=1")).status).toBe(403);
   });
 
+  it("lets Jan recompute every friend's rosettes on demand", async () => {
+    const jan = await makeUser("t-jan-r", "admin");
+    const e = await ellyWithPhone("t-elly-r");
+    await ringRow(e.id, Date.now() - MIN);
+
+    const first: any = await (await call(jan.cookie, "POST", "/api/admin/viehschau/recompute")).json();
+    const mine = first.friends.find((f: any) => f.id === e.id);
+    expect(mine.unlocked).toEqual(expect.arrayContaining(["first_moo"]));
+    expect(first.unlocked).toBeGreaterThanOrEqual(mine.unlocked.length);
+    // Unlocks are permanent: a second run finds nothing new for her.
+    const again: any = await (await call(jan.cookie, "POST", "/api/admin/viehschau/recompute")).json();
+    expect(again.friends.find((f: any) => f.id === e.id).unlocked).toEqual([]);
+    const logged = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'achievements.recompute' AND actor_id = ?").bind(jan.id).first<{ n: number }>();
+    expect(logged?.n).toBe(2);
+
+    expect((await call(e.cookie, "POST", "/api/admin/viehschau/recompute")).status).toBe(403);
+  });
+
   it("never gives Jan achievements", async () => {
     const jan = await makeUser("t-jan", "admin");
     await ringRow(jan.id, Date.now());

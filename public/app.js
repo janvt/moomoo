@@ -795,8 +795,37 @@ async function viehschauView(reveal = false) {
     h("input", { type: "checkbox", checked: reveal, onchange: (e) => viehschauView(e.target.checked).catch((err) => toast(err.message, "bad")) }),
     " Reveal secrets 🤫",
   );
+  const recompute = h(
+    "button",
+    {
+      class: "btn btn-ghost",
+      type: "button",
+      onclick: async (e) => {
+        if (!confirm("Recompute every friend's rosettes now? New ones are pushed to her straight away.")) return;
+        e.target.disabled = true;
+        try {
+          const res = await api("POST", "/admin/viehschau/recompute");
+          const who = res.friends.filter((f) => f.unlocked.length).map((f) => `${f.name} +${f.unlocked.length}`);
+          toast(res.unlocked ? `🎀 ${res.unlocked} new rosette${res.unlocked === 1 ? "" : "s"}: ${who.join(", ")}` : "Recomputed. Nothing new to pin on. 🐄", "ok");
+          await viehschauView(reveal);
+        } catch (err) {
+          toast(err.message, "bad");
+          e.target.disabled = false;
+        }
+      },
+    },
+    "🔄 Recompute rosettes",
+  );
   shell(
-    h("section", { class: "card" }, h("h2", {}, "🎀 Viehschau"), h("p", { class: "muted small" }, "Every friend's rosettes. Secrets she hasn't earned stay hidden unless you reveal them."), toggle),
+    h(
+      "section",
+      { class: "card" },
+      h("h2", {}, "🎀 Viehschau"),
+      h("p", { class: "muted small" }, "Every friend's rosettes. Secrets she hasn't earned stay hidden unless you reveal them."),
+      toggle,
+      h("p", { class: "muted small" }, "Rosettes are checked after every ring and hourly. Recompute to check them all right now, e.g. after adding new ones."),
+      recompute,
+    ),
     ...(friends.length
       ? friends.map((f) => {
           const recent = f.achievements

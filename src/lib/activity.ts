@@ -6,9 +6,9 @@ import { evaluateAchievements } from "./trophies";
  * Run after anything that changes a friend's history: her title first (so a
  * fresh promotion counts towards achievements), then the Viehschau.
  */
-export async function afterActivity(env: Env, userId: string, now = Date.now()) {
+export async function afterActivity(env: Env, userId: string, now = Date.now()): Promise<string[]> {
   await checkPromotion(env, userId, now);
-  await evaluateAchievements(env, userId, now);
+  return evaluateAchievements(env, userId, now);
 }
 
 /** Hourly: decay demotions and anything time-based. */
