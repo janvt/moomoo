@@ -41,6 +41,12 @@ export const TERROR_TITLES: [min: number, emoji: string, title: string][] = [
   [10, "🐮", "Udder Mischief-Maker"],
   [0, "🐄", "Moo-dest Grazer"],
 ];
+/**
+ * Exactly 0: fully forgiven. Shown as her title, but not a level of its own:
+ * levels (users.terror_level, the audit log, the rosettes) stay 0..5, and 0
+ * is still the Moo-dest Grazer's level.
+ */
+export const ZERO_TITLE = { emoji: "😇", title: "Saint Moo-ritz" };
 
 export interface TerrorRing {
   pattern: string;
@@ -181,6 +187,7 @@ export function zeroSpells(rings: TerrorRing[], refusedAt: number[], now = Date.
 }
 
 export function titleFor(score: number) {
+  if (score === 0) return { ...ZERO_TITLE };
   const [, emoji, title] = TERROR_TITLES.find(([min]) => score >= min)!;
   return { emoji, title };
 }

@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { audit } from "./db";
 import { pushToUser } from "./push";
-import { TERROR_TITLES, reignOfTerror, type TerrorRing } from "./terror";
+import { TERROR_TITLES, reignOfTerror, titleFor, type TerrorRing } from "./terror";
 
 /** Demotion only once the score is this far below the title's threshold (no flapping). */
 const DEMOTION_MARGIN = 3;
@@ -52,7 +52,8 @@ export async function checkPromotion(env: Env, userId: string, now = Date.now())
   const claim = await env.DB.prepare("UPDATE users SET terror_level = ? WHERE id = ? AND terror_level = ?").bind(level, userId, was).run();
   if (claim.meta.changes !== 1) return null;
 
-  const [, emoji, title] = titleAt(level);
+  // The title she sees: at exactly 0 that's the Saint, not the level's Grazer.
+  const [, emoji, title] = level === levelFor(score) ? [0, titleFor(score).emoji, titleFor(score).title] : titleAt(level);
   const promoted = level > was;
   await Promise.all([
     audit(env, null, promoted ? "terror.promoted" : "terror.demoted", { user_id: userId, from: was, to: level, score }).run(),

@@ -99,7 +99,7 @@ A 0–99 score per friend on the stats card, in [`src/lib/terror.ts`](src/lib/te
 - **Wake-up ambush.** A ring that plays in the wake-up medley counts ×1.5, plus 25% per extra ring in the same medley (combo capped at ×2). The bonus is its own category ("mostly wake-up ambushes ⏰"), while the reaction keeps the base points.
 - **Decay.** Points have a 3-day half-life.
 - **Score.** `100 × (1 − e^(−points/15))`, rounded and capped at 99. Anything below 1 counts as 0, so a quiet friend decays all the way to 0 instead of sitting on 1 for days. One obnoxious 🍆 alone makes a 👑 Cowbell Moo-narch.
-- **Titles.** 🐄 Moo-dest Grazer, 🐮 Udder Mischief-Maker, 🤠 Cattle-ist of Chaos, 👑 Cowbell Moo-narch, 🔥 Bovine Reign of Terror, 🌋 Udderly Unhinged.
+- **Titles.** 😇 Saint Moo-ritz (exactly 0: fully forgiven), 🐄 Moo-dest Grazer, 🐮 Udder Mischief-Maker, 🤠 Cattle-ist of Chaos, 👑 Cowbell Moo-narch, 🔥 Bovine Reign of Terror, 🌋 Udderly Unhinged.
 
 ### Easter eggs
 
