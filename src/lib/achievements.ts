@@ -5,6 +5,8 @@
  * Times are Europe/Zurich, where the bell hangs.
  */
 
+import { terrorSteps, toScore, zeroSpells, type ZeroSpell } from "./terror";
+
 export type Tier = "bronze" | "silver" | "gold" | "legendary";
 
 export interface AchRing {
@@ -237,6 +239,35 @@ const PICTO = /\p{Extended_Pictographic}/gu;
 
 // ---------- the list ----------
 
+// ---------- redemption: decaying back to 0 ----------
+
+const memo = <T>(f: (c: AchievementContext) => T) => {
+  const cache = new WeakMap<AchievementContext, T>();
+  return (c: AchievementContext) => {
+    if (!cache.has(c)) cache.set(c, f(c));
+    return cache.get(c)!;
+  };
+};
+/** Every time her factor faded to 0, oldest first. */
+const spells = memo((c): ZeroSpell[] => zeroSpells(c.rings, c.refusals, c.now));
+const steps = memo((c) => terrorSteps(c.rings, c.refusals, c.now));
+const zeroHits = (c: AchievementContext) => spells(c).length;
+/** Longest stretch at 0 in whole days; the one she's in now counts as it grows. */
+const longestZeroDays = (c: AchievementContext) => Math.max(0, ...spells(c).map((s) => Math.floor(((s.to ?? c.now) - s.from) / DAY)));
+/** At 0 at 08:00 on 25 December (always CET), any year. */
+const zeroOnChristmasMorning = (c: AchievementContext) =>
+  spells(c).some((s) => {
+    const end = s.to ?? c.now;
+    for (let y = zurich(s.from).y; y <= zurich(end).y; y++) {
+      const t = Date.parse(`${y}-12-25T08:00:00+01:00`);
+      if (t >= s.from && t < end) return true;
+    }
+    return false;
+  });
+/** Back up to `score` within `ms` of leaving 0. */
+const rebound = (c: AchievementContext, score: number, ms: number) =>
+  spells(c).some((s) => s.to !== null && steps(c).some((st) => st.at >= s.to! && st.at - s.to! <= ms && toScore(st.points) >= score));
+
 export const ACHIEVEMENTS: Achievement[] = [
   // Bronze: just showing up.
   { id: "first_moo", emoji: "🐄", name: "First Moo", description: "Ring the bell for the first time.", tier: "bronze", ...atLeast(1, countRung) },
@@ -333,6 +364,18 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: "pi_moo", emoji: "🥧", name: "π Moo", description: "Ring at 3:14.", tier: "silver", secret: true, check: someRung((z) => (z.h === 3 || z.h === 15) && z.min === 14) },
   { id: "talking_to_a_wall", emoji: "🧱", name: "Talking to a Wall", description: "Try 3 times while MooMoo is muted.", tier: "silver", secret: true, ...atLeast(3, (c) => reasonCount(c, "muted")) },
 
+  // Redemption: silver.
+  { id: "grazing_in_peace", emoji: "🕊️", name: "Grazing in Peace", description: "Let your Reign of Terror factor decay all the way to 0.", tier: "silver", check: (c) => zeroHits(c) >= 1 },
+  { id: "zen_cow", emoji: "🧘", name: "Zen and the Art of Cow Maintenance", description: "Stay at 0 for 7 days straight.", tier: "silver", ...atLeast(7, longestZeroDays) },
+  {
+    id: "couldnt_help_yourself",
+    emoji: "🫠",
+    name: "Couldn't Help Yourself",
+    description: "Earn terror points again within an hour of reaching 0.",
+    tier: "silver",
+    secret: true,
+    check: (c) => spells(c).some((s) => s.to !== null && s.to - s.from <= 3_600_000),
+  },
   // Loud: silver.
   { id: "tractor_pull", emoji: "🚜", name: "Tractor Pull", description: `Ring over ${LOUD.tractor} dB. Louder than a passing tractor.`, tier: "silver", check: (c) => loudest(c) >= LOUD.tractor },
   {
@@ -452,6 +495,11 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: "moo_year", emoji: "🎆", name: "Happy Moo Year", description: "Ring in the first hour of the year.", tier: "gold", secret: true, check: someRung((z) => z.m === 1 && z.d === 1 && z.h === 0) },
   { id: "stuck_in_the_mud", emoji: "🪨", name: "Stuck in the Mud", description: "Ring while the bell was too stuck to move.", tier: "gold", secret: true, check: (c) => reasonCount(c, "no_motion") > 0 },
 
+  // Redemption: gold.
+  { id: "repeat_repenter", emoji: "🙏", name: "Repeat Repenter", description: "Decay back to 0 three times.", tier: "gold", ...atLeast(3, zeroHits) },
+  { id: "holy_cow", emoji: "😇", name: "Holy Cow", description: "Stay at 0 for 30 days straight.", tier: "gold", ...atLeast(30, longestZeroDays) },
+  { id: "redemption_arc", emoji: "🎭", name: "Redemption Arc", description: "Fade all the way to 0 after a 🔥 Bovine Reign of Terror.", tier: "gold", check: (c) => spells(c).some((s) => s.peak >= 80) },
+  { id: "nice_list", emoji: "🎅", name: "Nice List", description: "Be at 0 on Christmas morning, when Santa checks his list.", tier: "gold", secret: true, check: zeroOnChristmasMorning },
   // Loud: gold.
   { id: "thunder_cow", emoji: "🌩️", name: "Thunder Cow", description: `Ring over ${LOUD.thunder} dB.`, tier: "gold", check: (c) => loudest(c) >= LOUD.thunder },
   {
@@ -629,6 +677,18 @@ export const ACHIEVEMENTS: Achievement[] = [
   },
   { id: "human_metronome", emoji: "🎹", name: "Human Metronome", description: "Tap 16 or more beats with under 5% wobble.", tier: "legendary", check: someRhythm((t) => t.length >= 16 && steady(t, 0.05)) },
   { id: "moo_rse_operator", emoji: "📡", name: "Moo-rse Operator", description: "Spell MOO in Morse: – – / – – – / – – –", tier: "legendary", secret: true, check: someRhythm((t) => morse(t, ["--", "---", "---"])) },
+  // Redemption: legendary.
+  { id: "moo_bius_strip", emoji: "♾️", name: "Moo-bius Strip", description: "Terrorise, repent, repeat: decay back to 0 ten times.", tier: "legendary", ...atLeast(10, zeroHits) },
+  { id: "alpsommer", emoji: "🏔️", name: "Alpsommer", description: "Stay at 0 for 100 days straight, like a cow summering on the alp.", tier: "legendary", ...atLeast(100, longestZeroDays) },
+  {
+    id: "phoenix_from_the_hay",
+    emoji: "🐦‍🔥",
+    name: "Phoenix from the Hay",
+    description: "Rise from 0 to a 👑 Cowbell Moo-narch within 24 hours.",
+    tier: "legendary",
+    secret: true,
+    check: (c) => rebound(c, 55, DAY),
+  },
 ];
 
 export const ACHIEVEMENT_IDS = new Set(ACHIEVEMENTS.map((a) => a.id));

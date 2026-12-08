@@ -13,6 +13,7 @@
  *    per extra ring in the same medley (combo, capped at ×2).
  * 3. Points decay with a 3-day half-life, so she can redeem herself.
  * 4. RTF = 100 × (1 − e^(−points / 15)), capped at 99: climbs fast, never hits 100.
+ *    Below 1 it rounds down to 0, so a quiet friend fully decays.
  */
 
 export const TERROR = {
@@ -80,13 +81,13 @@ const isNight = (t: number) => {
   return h >= 22 || h < 7;
 };
 
-function points(rings: TerrorRing[], refusedAt: number[], now: number) {
-  const byCategory: Record<string, number> = {};
-  const add = (category: string, p: number, at: number) => {
-    if (at > now) return;
-    const w = p * 0.5 ** ((now - at) / DAY_MS / TERROR.halfLifeDays);
-    byCategory[category] = (byCategory[category] ?? 0) + w;
-  };
+/** How much of a point earned `ms` ago is left. */
+const decay = (ms: number) => 0.5 ** (ms / DAY_MS / TERROR.halfLifeDays);
+
+/** Every point a friend earned, undecayed: what, how many, when. */
+function contributions(rings: TerrorRing[], refusedAt: number[]) {
+  const out: { category: string; p: number; at: number }[] = [];
+  const add = (category: string, p: number, at: number) => out.push({ category, p, at });
   const medleySize: Record<string, number> = {};
   for (const r of rings) if (r.medley_id && r.status === "rung") medleySize[r.medley_id] = (medleySize[r.medley_id] ?? 0) + 1;
 
@@ -106,13 +107,78 @@ function points(rings: TerrorRing[], refusedAt: number[], now: number) {
     }
   }
   for (const at of refusedAt) add("refused", TERROR.refused, at);
+  return out;
+}
+
+function points(rings: TerrorRing[], refusedAt: number[], now: number) {
+  const byCategory: Record<string, number> = {};
+  for (const { category, p, at } of contributions(rings, refusedAt)) {
+    if (at <= now) byCategory[category] = (byCategory[category] ?? 0) + p * decay(now - at);
+  }
   const total = Object.values(byCategory).reduce((a, b) => a + b, 0);
   const top = Object.entries(byCategory).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   return { total, top };
 }
 
-// Capped at 99: true terror is asymptotic.
-const toScore = (p: number) => Math.min(99, Math.round(100 * (1 - Math.exp(-p / TERROR.scale))));
+// Capped at 99: true terror is asymptotic. Forgiveness isn't: below 1 it's 0.
+// Plain rounding kept a fading score on 1 for ~5 days (0.08-0.23 points), so
+// it rounds down there; from 1 up it rounds as usual.
+export const toScore = (p: number) => {
+  const raw = 100 * (1 - Math.exp(-p / TERROR.scale));
+  return raw < 1 ? 0 : Math.min(99, Math.round(raw));
+};
+/** Below this many points the score is 0 (raw score under 1). */
+const ZERO_BELOW = -TERROR.scale * Math.log(0.99);
+
+/**
+ * Her points right after each moment she earned some, oldest first. Between
+ * two steps they only decay, so peaks are always at a step.
+ */
+export function terrorSteps(rings: TerrorRing[], refusedAt: number[], now = Date.now()) {
+  const adds = contributions(rings, refusedAt)
+    .filter((a) => a.at <= now)
+    .sort((a, b) => a.at - b.at);
+  const steps: { at: number; points: number }[] = [];
+  for (const { p, at } of adds) {
+    const last = steps.at(-1);
+    if (last?.at === at) last.points += p;
+    else steps.push({ at, points: (last ? last.points * decay(at - last.at) : 0) + p });
+  }
+  return steps;
+}
+
+/** A stretch at 0 after some terror: from when it decayed to 0 until she earned points again (null: still at 0). */
+export interface ZeroSpell {
+  from: number;
+  to: number | null;
+  /** Highest score of the reign that faded into this spell. */
+  peak: number;
+}
+
+/** Every time her factor decayed all the way to 0, and how long it stayed there. */
+export function zeroSpells(rings: TerrorRing[], refusedAt: number[], now = Date.now()): ZeroSpell[] {
+  const spells: ZeroSpell[] = [];
+  let open: ZeroSpell | null = null;
+  let peak = 0;
+  const steps = terrorSteps(rings, refusedAt, now);
+  steps.forEach(({ at, points }, i) => {
+    if (points < ZERO_BELOW) return; // a crumb too small to lift her off 0
+    if (open) {
+      open.to = at;
+      open = null;
+    }
+    peak = Math.max(peak, toScore(points));
+    // When these points fade below 1, unless she earns more first.
+    const hits = at + TERROR.halfLifeDays * DAY_MS * Math.log2(points / ZERO_BELOW);
+    const next = steps[i + 1]?.at ?? Infinity;
+    if (hits < next && hits <= now) {
+      open = { from: hits, to: null, peak };
+      spells.push(open);
+      peak = 0;
+    }
+  });
+  return spells;
+}
 
 export function titleFor(score: number) {
   const [, emoji, title] = TERROR_TITLES.find(([min]) => score >= min)!;
