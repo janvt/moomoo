@@ -80,6 +80,15 @@ describe("promotion pushes", () => {
     expect(await e.dev.decrypt(pushes[0])).toMatchObject({ title: "MooMoo: demotion 📉", body: expect.stringMatching(/^Demoted to .+\. The herd has calmed down \(factor \d+\)\.$/) });
   });
 
+  it("names the Saint when a demotion lands on exactly 0", async () => {
+    const e = await elly("pr-elly-saint");
+    // One unreacted loud ring (score 6) long ago, but she was last told she's an Udder Mischief-Maker.
+    await ring(e.id, DAY - 30 * 86_400_000);
+    await env.DB.prepare("UPDATE users SET terror_level = 1 WHERE id = ?").bind(e.id).run();
+    expect(await checkPromotion(env, e.id, DAY)).toBe("demoted");
+    expect(await e.dev.decrypt(pushes[0])).toMatchObject({ body: "Demoted to Saint Moo-ritz 😇. The herd has calmed down (factor 0)." });
+  });
+
   it("is triggered by Jan's reaction, after the reaction push", async () => {
     const jan = await makeUser("pr-jan", "admin");
     const e = await elly("pr-elly3");

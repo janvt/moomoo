@@ -10,8 +10,8 @@ const ring = (o: Partial<TerrorRing> = {}): TerrorRing => ({ pattern: "loud", st
 const score = (rings: TerrorRing[], refused: number[] = []) => reignOfTerror(rings, refused, NOW).score;
 
 describe("reign of terror factor", () => {
-  it("starts as a moo-dest grazer", () => {
-    expect(reignOfTerror([], [], NOW)).toMatchObject({ score: 0, title: "Moo-dest Grazer", top: null });
+  it("starts with a clean slate", () => {
+    expect(reignOfTerror([], [], NOW)).toMatchObject({ score: 0, emoji: "😇", title: "Saint Moo-ritz", top: null });
   });
 
   it("ranks reactions by annoyance: heart < unreacted < fire < joy < eggplant", () => {
@@ -67,7 +67,7 @@ describe("reign of terror factor", () => {
   it("decays all the way to 0 instead of lingering on 1", () => {
     // One unreacted loud ring (1 point) at 5 half-lives is ~0.03 points, raw score ~0.2.
     const stale = ring({ requested_at: NOW - 15 * DAY });
-    expect(reignOfTerror([stale], [], NOW)).toMatchObject({ score: 0, title: "Moo-dest Grazer" });
+    expect(reignOfTerror([stale], [], NOW)).toMatchObject({ score: 0, title: "Saint Moo-ritz" });
     // 0.12 points is raw ~0.8: rounding alone would still show 1.
     const fading = ring({ requested_at: NOW - 3 * DAY * Math.log2(1 / 0.12) });
     expect(reignOfTerror([fading], [], NOW).score).toBe(0);
@@ -132,7 +132,8 @@ describe("reign of terror factor", () => {
   });
 
   it("has a title for every score", () => {
-    expect([0, 9, 10, 30, 55, 80, 95, 99].map((s) => titleFor(s).title)).toEqual([
+    expect([0, 1, 9, 10, 30, 55, 80, 95, 99].map((s) => titleFor(s).title)).toEqual([
+      "Saint Moo-ritz", // exactly 0 only
       "Moo-dest Grazer",
       "Moo-dest Grazer",
       "Udder Mischief-Maker",
