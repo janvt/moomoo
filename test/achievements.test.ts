@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACHIEVEMENTS, type AchRing, type AchievementContext } from "../src/lib/achievements";
+import { TERROR } from "../src/lib/terror";
 import { evaluateAchievements } from "../src/lib/trophies";
 import { fakeDevice } from "./device";
 import { call, makeUser } from "./helpers";
@@ -45,6 +46,57 @@ describe("achievement definitions", () => {
       expect(["bronze", "silver", "gold", "legendary"]).toContain(a.tier);
       expect(has(a.id, ctx())).toBe(false); // nothing for an empty history
     }
+  });
+
+  it("rewards decaying back to 0, and staying there", () => {
+    // One unreacted loud ring at noon is 1 point (score 6): back at 0 after ~8.2 days.
+    const at = (days: number, o: Partial<AchRing> = {}) => r(T0 + days * DAY, o);
+    const when = (days: number, rings: AchRing[], refusals: number[] = []) => ctx({ now: T0 + days * DAY, rings, refusals });
+
+    expect(has("grazing_in_peace", when(8, [at(0)]))).toBe(false);
+    expect(has("grazing_in_peace", when(8.5, [at(0)]))).toBe(true);
+
+    expect(progress("zen_cow", when(10, [at(0)]))).toEqual([1, 7]);
+    expect(has("zen_cow", when(15, [at(0)]))).toBe(false);
+    expect(has("zen_cow", when(15.3, [at(0)]))).toBe(true);
+    expect(has("holy_cow", when(39, [at(0)]))).toBe(true);
+    expect(progress("alpsommer", when(39, [at(0)]))).toEqual([30, 100]);
+    expect(has("alpsommer", when(109, [at(0)]))).toBe(true);
+    // A ring in between breaks the streak: two shorter stretches don't add up.
+    expect(has("zen_cow", when(25, [at(0), at(12)]))).toBe(false);
+
+    // Counting comebacks to 0: rings 10 days apart each fade before the next.
+    const tenDaysApart = (n: number) => Array.from({ length: n }, (_, i) => at(i * 10));
+    expect(progress("repeat_repenter", when(25, tenDaysApart(3)))).toEqual([2, 3]);
+    expect(has("repeat_repenter", when(29, tenDaysApart(3)))).toBe(true);
+    expect(progress("moo_bius_strip", when(99, tenDaysApart(10)))).toEqual([10, 10]);
+
+    // Couldn't wait an hour: a refusal 30 min after hitting 0 counts, a ring 2 h later doesn't.
+    const zeroAt = T0 + 3 * DAY * Math.log2(1 / (-TERROR.scale * Math.log(0.99)));
+    expect(has("couldnt_help_yourself", when(12, [at(0)], [zeroAt + 30 * MIN]))).toBe(true);
+    expect(has("couldnt_help_yourself", when(12, [at(0), r(zeroAt + 120 * MIN)]))).toBe(false);
+  });
+
+  it("knows a redemption arc, a phoenix and Santa's list", () => {
+    const at = (days: number, o: Partial<AchRing> = {}) => r(T0 + days * DAY, o);
+    const egg = (days: number) => at(days, { pattern: "obnoxious", reaction: "eggplant", reacted_at: T0 + days * DAY + MIN });
+    const when = (days: number, rings: AchRing[]) => ctx({ now: T0 + days * DAY, rings });
+
+    // Three 🍆 obnoxious rings at once: 36 points, score 91. Fades to 0 after ~24 days.
+    expect(has("redemption_arc", when(20, [egg(0), egg(0), egg(0)]))).toBe(false);
+    expect(has("redemption_arc", when(25, [egg(0), egg(0), egg(0)]))).toBe(true);
+    expect(has("redemption_arc", when(25, [egg(0)]))).toBe(false); // 55 is no 🔥 reign
+
+    // At 0 by day 8.2, then one 🍆 obnoxious ring (score 55) the next day.
+    expect(has("phoenix_from_the_hay", when(10, [at(0), egg(9)]))).toBe(true);
+    expect(has("phoenix_from_the_hay", when(10, [at(0), at(9)]))).toBe(false);
+
+    const dec = (iso: string, rings: AchRing[]) => ctx({ now: Z(iso), rings });
+    const ring1Dec = r(Z("2026-12-01T12:00:00+01:00"));
+    expect(has("nice_list", dec("2026-12-26T12:00:00+01:00", [ring1Dec]))).toBe(true);
+    expect(has("nice_list", dec("2026-12-25T07:00:00+01:00", [ring1Dec]))).toBe(false); // Santa hasn't looked yet
+    // A ring on Christmas Eve: still on the naughty list in the morning.
+    expect(has("nice_list", dec("2026-12-26T12:00:00+01:00", [ring1Dec, r(Z("2026-12-24T20:00:00+01:00"))]))).toBe(false);
   });
 
   it("hears how loud she rang", () => {

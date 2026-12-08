@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { TERROR, loudnessFactor, reignOfTerror, titleFor, type TerrorRing } from "../src/lib/terror";
+import { TERROR, loudnessFactor, reignOfTerror, titleFor, zeroSpells, type TerrorRing } from "../src/lib/terror";
 import { call, makeUser } from "./helpers";
 
 // Thursday 2 Oct 2026, 14:00 in Zurich (CEST): daytime.
@@ -62,6 +62,36 @@ describe("reign of terror factor", () => {
     expect(score([ring({ status: "denied", reason: "asleep" })])).toBeGreaterThan(0);
     expect(score([ring({ status: "denied", reason: "swinging" }), ring({ status: "failed" })])).toBe(0);
     expect(score([], [NOW - 1000, NOW - 2000, NOW - 3000])).toBeGreaterThan(0);
+  });
+
+  it("decays all the way to 0 instead of lingering on 1", () => {
+    // One unreacted loud ring (1 point) at 5 half-lives is ~0.03 points, raw score ~0.2.
+    const stale = ring({ requested_at: NOW - 15 * DAY });
+    expect(reignOfTerror([stale], [], NOW)).toMatchObject({ score: 0, title: "Moo-dest Grazer" });
+    // 0.12 points is raw ~0.8: rounding alone would still show 1.
+    const fading = ring({ requested_at: NOW - 3 * DAY * Math.log2(1 / 0.12) });
+    expect(reignOfTerror([fading], [], NOW).score).toBe(0);
+    // From raw 1 up it still rounds: 0.2 points is raw ~1.3.
+    expect(reignOfTerror([ring({ requested_at: NOW - 3 * DAY * Math.log2(1 / 0.2) })], [], NOW).score).toBe(1);
+  });
+
+  it("finds every spell at 0, from the moment the score shows 0", () => {
+    expect(zeroSpells([], [], NOW)).toEqual([]); // never terrorised: no redemption either
+    const first = ring({ requested_at: NOW - 30 * DAY });
+    const [spell] = zeroSpells([first], [], NOW);
+    expect(spell).toMatchObject({ to: null, peak: 6 });
+    // The spell starts exactly where the meter shows 0.
+    expect(reignOfTerror([first], [], spell.from - 60_000).score).toBe(1);
+    expect(reignOfTerror([first], [], spell.from + 60_000).score).toBe(0);
+
+    // Ringing again ends it; a refusal counts too. Decaying again starts a new one.
+    const again = NOW - 10 * DAY;
+    const spells = zeroSpells([first], [again], NOW);
+    expect(spells).toHaveLength(2);
+    expect(spells[0].to).toBe(again);
+    expect(spells[1]).toMatchObject({ to: null, peak: 2 });
+    // Rings close together are one reign: no spell between them.
+    expect(zeroSpells([first, ring({ requested_at: NOW - 29 * DAY })], [], NOW)).toHaveLength(1);
   });
 
   it("reports the trend against a week ago", () => {
