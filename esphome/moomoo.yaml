@@ -314,6 +314,15 @@ interval:
           id(mic_rms).publish_state(id(mic_rms_dbfs));
 
 sensor:
+  # ESP32-C6 on-die temperature sensor. Reads the chip itself, which self-heats
+  # (more with Wi-Fi transmitting), so it runs above the air in the box; treat
+  # it as a trend for how warm the control box gets, not an ambient reading.
+  # Doesn't see the A4988; that only runs during rings anyway (driver_enable).
+  - platform: internal_temperature
+    name: "Chip temperature"
+    entity_category: diagnostic
+    update_interval: 60s
+
   # A-weighted dBFS (decibels relative to full scale) + mic_offset = dB(A)
   # SPL (sound pressure level). Datasheet: -26 dBFS at 94 dB SPL for a sine,
   # which with this plain-RMS dBFS would mean 123; the offset below was
